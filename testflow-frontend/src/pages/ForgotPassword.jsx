@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../api';
 import { ArrowLeft, Mail } from 'lucide-react';
@@ -16,6 +16,18 @@ const ForgotPassword = () => {
     const [error, setError] = useState('');
     const [showCreditsModal, setShowCreditsModal] = useState(false);
     const navigate = useNavigate();
+    const errorRef = useRef(null);
+    const confirmationRef = useRef(null);
+    const usernameId = useId();
+    const emailId = useId();
+
+    useEffect(() => {
+        if (error) errorRef.current?.focus();
+    }, [error]);
+
+    useEffect(() => {
+        if (submitted) confirmationRef.current?.focus();
+    }, [submitted]);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -44,7 +56,7 @@ const ForgotPassword = () => {
                     <div className="w-16 h-16 bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-full flex items-center justify-center mx-auto mb-4">
                         <Mail size={32} />
                     </div>
-                    <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Verifique seu Email</h2>
+                    <h2 ref={confirmationRef} tabIndex={-1} className="text-2xl font-bold text-gray-900 dark:text-white mb-2 focus:outline-none">Verifique seu Email</h2>
                     <p className="text-gray-600 dark:text-gray-300 mb-6">
                         {confirmationMessage}
                     </p>
@@ -94,15 +106,17 @@ const ForgotPassword = () => {
                 </div>
 
                 {error && (
-                    <div role="alert" className="bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 p-3 rounded-lg text-sm mb-4 border border-red-100 dark:border-red-900/50">
+                    <div role="alert" ref={errorRef} tabIndex={-1} className="bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 p-3 rounded-lg text-sm mb-4 border border-red-100 dark:border-red-900/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500">
                         {error}
                     </div>
                 )}
 
                 <form onSubmit={handleSubmit} className="space-y-4">
                     <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Usuário</label>
+                        <label htmlFor={usernameId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Usuário</label>
                         <input
+                            id={usernameId}
+                            autoComplete="username"
                             type="text"
                             value={username}
                             onChange={(e) => setUsername(e.target.value)}
@@ -112,8 +126,10 @@ const ForgotPassword = () => {
                         />
                     </div>
                     <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
+                        <label htmlFor={emailId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
                         <input
+                            id={emailId}
+                            autoComplete="email"
                             type="email"
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
@@ -126,6 +142,7 @@ const ForgotPassword = () => {
                     <button
                         type="submit"
                         disabled={loading}
+                        aria-busy={loading}
                         className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-md transition-all disabled:opacity-70 disabled:cursor-not-allowed mt-2"
                     >
                         {loading ? 'Enviando...' : 'Enviar Link de Recuperação'}
