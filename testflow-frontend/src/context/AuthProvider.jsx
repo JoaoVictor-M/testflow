@@ -27,6 +27,7 @@ export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [sessionNotice, setSessionNotice] = useState('');
     const userRef = useRef(null);
+    const tokenRef = useRef(null);
     // Não há restauração assíncrona: recarregar exige um novo login.
 
     const clearSessionNotice = useCallback(() => {
@@ -36,6 +37,7 @@ export const AuthProvider = ({ children }) => {
     const expireSession = useCallback(({ message, clearStorage = true }) => {
         if (!userRef.current) return;
         userRef.current = null;
+        tokenRef.current = null;
         if (clearStorage) {
             localStorage.removeItem('token');
         }
@@ -45,7 +47,9 @@ export const AuthProvider = ({ children }) => {
     }, []);
 
     useEffect(() => {
-        return setUnauthorizedHandler(({ code }) => {
+        return setUnauthorizedHandler(({ code, token }) => {
+            // O storage pode mudar antes de o evento de outra aba ser processado.
+            if (!token || token !== tokenRef.current || token !== localStorage.getItem('token')) return;
             expireSession({
                 message: sessionNoticeForUnauthorized(code),
                 clearStorage: true
@@ -71,6 +75,7 @@ export const AuthProvider = ({ children }) => {
             try {
                 const nextUser = buildUserFromToken(event.newValue);
                 if (nextUser.userId && nextUser.userId === userRef.current.userId) {
+                    tokenRef.current = event.newValue;
                     userRef.current = nextUser;
                     setUser(nextUser);
                     return;
@@ -97,6 +102,7 @@ export const AuthProvider = ({ children }) => {
             localStorage.setItem('token', token);
 
             const nextUser = buildUserFromToken(token);
+            tokenRef.current = token;
             userRef.current = nextUser;
             setSessionNotice('');
             setUser(nextUser);
@@ -114,6 +120,7 @@ export const AuthProvider = ({ children }) => {
         const tokenToRevoke = localStorage.getItem('token');
         localStorage.removeItem('token');
         userRef.current = null;
+        tokenRef.current = null;
         setSessionNotice('');
         setUser(null);
 

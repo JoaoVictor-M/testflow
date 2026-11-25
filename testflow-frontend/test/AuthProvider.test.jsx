@@ -1,6 +1,6 @@
 import { act, render, renderHook, screen } from '@testing-library/react';
 import { StrictMode, useContext } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast/headless';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import api from '../src/api';
@@ -19,7 +19,8 @@ const mountProvider = () => renderHook(() => useContext(AuthContext), { wrapper 
 
 function RouteProbe({ label, onContext }) {
     const auth = useContext(AuthContext);
-    onContext(auth);
+    const navigate = useNavigate();
+    onContext(auth, navigate);
     return (
         <div>
             <p>{label}</p>
@@ -30,7 +31,11 @@ function RouteProbe({ label, onContext }) {
 
 function mountApp(initialPath = '/login') {
     let latestAuth = null;
-    const capture = (auth) => { latestAuth = auth; };
+    let navigate = null;
+    const capture = (auth, nextNavigate) => {
+        latestAuth = auth;
+        navigate = nextNavigate;
+    };
 
     const view = render(
         <StrictMode>
@@ -47,7 +52,7 @@ function mountApp(initialPath = '/login') {
         </StrictMode>
     );
 
-    return { view, getAuth: () => latestAuth };
+    return { view, getAuth: () => latestAuth, navigate: (path) => navigate(path) };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -109,6 +114,71 @@ describe('login e logout no DOM', () => {
 });
 
 describe('tratamento centralizado de expiração, 401, 403, rede e múltiplas abas', () => {
+    test.each(['antes', 'depois'])('401 antigo %s do evento storage preserva o novo login da mesma conta', async (storageTiming) => {
+        const token = fakeToken(viewerClaims);
+        const renewedToken = fakeToken({ ...viewerClaims, sessionVersion: 1 });
+        const toastError = vi.spyOn(toast, 'error');
+        const removeToken = vi.spyOn(Storage.prototype, 'removeItem');
+        const originalAdapter = api.defaults.adapter;
+        let rejectPending;
+        let requestStarted;
+        const started = new Promise((resolve) => { requestStarted = resolve; });
+
+        api.defaults.adapter = (config) => {
+            if (config.url === '/auth/login') {
+                return Promise.resolve({
+                    data: { token, user: viewerClaims },
+                    status: 200,
+                    statusText: 'OK',
+                    headers: {},
+                    config
+                });
+            }
+            return new Promise((resolve, reject) => {
+                rejectPending = () => {
+                    const error = new Error('Unauthorized');
+                    error.config = config;
+                    error.response = { status: 401, data: { code: 'AUTH_SESSION_REVOKED' } };
+                    reject(error);
+                };
+                requestStarted(config);
+            });
+        };
+
+        try {
+            const { getAuth, navigate } = mountApp();
+            await act(async () => { await getAuth().login(viewerClaims.username, 'senha'); });
+            act(() => navigate('/'));
+            expect(screen.getByText('Área protegida')).toBeInTheDocument();
+
+            const pending = Promise.allSettled([api.get('/projects')]);
+            const request = await started;
+            expect(request.headers.Authorization).toBe(`Bearer ${token}`);
+
+            const notifyOtherTabLogin = () => window.dispatchEvent(new StorageEvent('storage', {
+                key: 'token', oldValue: token, newValue: renewedToken
+            }));
+            localStorage.setItem('token', renewedToken);
+            if (storageTiming === 'depois') act(notifyOtherTabLogin);
+
+            await act(async () => {
+                rejectPending();
+                const results = await pending;
+                expect(results[0].status).toBe('rejected');
+            });
+            if (storageTiming === 'antes') act(notifyOtherTabLogin);
+
+            expect(getAuth().user).toEqual(expect.objectContaining({ userId: viewerClaims.userId }));
+            expect(localStorage.getItem('token')).toBe(renewedToken);
+            expect(removeToken).not.toHaveBeenCalled();
+            expect(toastError).not.toHaveBeenCalled();
+            expect(screen.getByText('Área protegida')).toBeInTheDocument();
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        } finally {
+            api.defaults.adapter = originalAdapter;
+        }
+    });
+
     test('401 em rota protegida limpa sessão, redireciona para login com aviso e deduplica rajada', async () => {
         const token = fakeToken(viewerClaims);
         const toastError = vi.spyOn(toast, 'error');

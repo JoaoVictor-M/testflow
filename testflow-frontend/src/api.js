@@ -59,6 +59,7 @@ api.interceptors.response.use(
     ) {
       unauthorizedHandler({
         status,
+        token: config.headers?.get?.('Authorization')?.match(/^Bearer (.+)$/i)?.[1],
         code: error.response?.data?.code,
         message: error.response?.data?.message,
       });
