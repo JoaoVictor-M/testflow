@@ -7,6 +7,7 @@ import api from '../src/api';
 import PrivateRoute from '../src/components/PrivateRoute';
 import { AuthContext } from '../src/context/AuthContext';
 import { AuthProvider } from '../src/context/AuthProvider';
+import Login from '../src/pages/Login';
 import { fakeToken } from './support/token';
 
 const claims = { userId: 'u1', username: 'ana', name: 'Ana Analista', role: 'analyst' };
@@ -21,12 +22,7 @@ function RouteProbe({ label, onContext }) {
     const auth = useContext(AuthContext);
     const navigate = useNavigate();
     onContext(auth, navigate);
-    return (
-        <div>
-            <p>{label}</p>
-            {auth.sessionNotice && <div role="alert">{auth.sessionNotice}</div>}
-        </div>
-    );
+    return <p>{label}</p>;
 }
 
 function mountApp(initialPath = '/login') {
@@ -42,7 +38,7 @@ function mountApp(initialPath = '/login') {
             <AuthProvider>
                 <MemoryRouter initialEntries={[initialPath]}>
                     <Routes>
-                        <Route path="/login" element={<RouteProbe label="Tela de login" onContext={capture} />} />
+                        <Route path="/login" element={<><RouteProbe label="Tela de login" onContext={capture} /><Login /></>} />
                         <Route element={<PrivateRoute />}>
                             <Route path="/" element={<RouteProbe label="Área protegida" onContext={capture} />} />
                         </Route>
@@ -179,7 +175,10 @@ describe('tratamento centralizado de expiração, 401, 403, rede e múltiplas ab
         }
     });
 
-    test('401 em rota protegida limpa sessão, redireciona para login com aviso e deduplica rajada', async () => {
+    test.each([
+        ['AUTH_SESSION_EXPIRED', 'Sua sessão expirou. Faça login novamente.'],
+        ['AUTH_SESSION_REVOKED', 'Sua sessão foi encerrada ou revogada. Faça login novamente.'],
+    ])('401 %s em rota protegida limpa sessão, redireciona para login com aviso e deduplica rajada', async (code, message) => {
         const token = fakeToken(viewerClaims);
         const toastError = vi.spyOn(toast, 'error');
         const originalAdapter = api.defaults.adapter;
@@ -198,18 +197,21 @@ describe('tratamento centralizado de expiração, 401, 403, rede e múltiplas ab
             err.config = config;
             err.response = {
                 status: 401,
-                data: { code: 'AUTH_SESSION_EXPIRED', message: 'Token inválido ou expirado.' }
+                data: { code, message: 'Token inválido ou expirado.' }
             };
             throw err;
         });
 
         try {
-            const { getAuth } = mountApp('/login');
+            const { getAuth, navigate } = mountApp('/login');
             await act(async () => {
                 await getAuth().login('vitoria.viewer', 'senha');
             });
 
             expect(localStorage.getItem('token')).toBe(token);
+            act(() => navigate('/'));
+            expect(screen.getByText('Área protegida')).toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'Entrar' })).not.toBeInTheDocument();
 
             await act(async () => {
                 await Promise.allSettled([
@@ -222,8 +224,11 @@ describe('tratamento centralizado de expiração, 401, 403, rede e múltiplas ab
             expect(localStorage.getItem('token')).toBeNull();
             expect(getAuth().user).toBeNull();
             expect(toastError).toHaveBeenCalledTimes(1);
+            expect(toastError).toHaveBeenCalledWith(message, { id: 'auth-session-notice' });
             expect(screen.getByText('Tela de login')).toBeInTheDocument();
-            expect(screen.getByRole('alert')).toHaveTextContent(/sessão expirou/i);
+            expect(screen.queryByText('Área protegida')).not.toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Entrar' })).toBeInTheDocument();
+            expect(screen.getByRole('alert')).toHaveTextContent(message);
         } finally {
             api.defaults.adapter = originalAdapter;
         }
