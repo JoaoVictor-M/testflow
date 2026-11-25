@@ -86,11 +86,13 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
                     successCount++;
                 } catch (err) {
                     console.error(`Erro ao subir arquivo ${file.name}:`, err);
-                    const backendMsg = err.response?.data?.message || '';
-                    if (backendMsg.includes('Extensão não permitida') || backendMsg.includes('MIME Type') || backendMsg.includes('única extensão')) {
+                    const { status, data } = err.response ?? {};
+                    if (status === 413) {
+                        toast.error(`O arquivo "${file.name}" excede o limite de 50MB.`);
+                    } else if (data?.category === 'validation') {
                         toast.error(`Extensão não suportada: "${file.name}"`);
                     } else {
-                        toast.error(backendMsg || `Erro ao salvar "${file.name}".`);
+                        toast.error(data?.message || `Erro ao salvar "${file.name}".`);
                     }
                 }
             }

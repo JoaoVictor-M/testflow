@@ -23,6 +23,8 @@ const AuditLog = require('./models/AuditLog');
 const { logger } = require('./utils/logger');
 const { resolveEvidenceFile } = require('./utils/evidencePath');
 const requestLogger = require('./middleware/requestLogger');
+const { diagnosticError, respondUploadFailure } = require('./utils/diagnostics');
+const uploadDiagnostics = require('./middleware/uploadDiagnostics');
 const { isDatabaseReady } = require('./services/healthService');
 require('dotenv').config({ quiet: true }); // o aviso do dotenv não é JSON
 
@@ -1317,9 +1319,6 @@ const getSecureEvidenceDir = async (demandaIdHash, fallbackDemandaObj = null) =>
     return path.resolve(path.join(baseDir, demandaIdHash));
 };
 
-const { diagnosticError, respondUploadFailure } = require('./utils/diagnostics');
-const uploadDiagnostics = require('./middleware/uploadDiagnostics');
-
 const storage = multer.diskStorage({
     destination: async (req, file, cb) => {
         const demandaId = req.params.id;
@@ -1397,7 +1396,7 @@ const upload = multer({
 const uploadEvidence = upload.single('file');
 
 // Upload Evidence
-app.post('/api/demandas/:id/evidence', uploadDiagnostics, authMiddleware, roleMiddleware(['admin', 'analyst']), (req, res) => {
+app.post('/api/demandas/:id/evidence', authMiddleware, roleMiddleware(['admin', 'analyst']), uploadDiagnostics, (req, res) => {
     uploadEvidence(req, res, async function (err) {
         if (err) {
             return respondUploadFailure(res, err);

@@ -88,12 +88,13 @@ describe('diagnóstico sintético de upload', () => {
     });
 
     test('diagnóstico não permite upload anônimo ou de visualizador', async (t) => {
-        capture(t);
+        const lines = capture(t);
         const anonymous = await call('post', `/api/demandas/${demanda._id}/evidence`);
         const jwt = require('jsonwebtoken');
         const token = jwt.sign({ role: 'viewer' }, process.env.JWT_SECRET);
         const viewer = await call('post', `/api/demandas/${demanda._id}/evidence`, token);
         assert.deepEqual([anonymous.status, viewer.status], [401, 403]);
+        assert.equal(lines.some((line) => JSON.parse(line).operation === 'evidence.upload'), false);
     });
 
     test('falha no diretório responde sem pendurar callback e sem expor caminho', async (t) => {
