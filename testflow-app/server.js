@@ -44,6 +44,7 @@ const cleanAuditData = (doc) => {
     delete clone.__v;
     delete clone.resetPasswordToken;
     delete clone.resetPasswordExpires;
+    delete clone.sessionVersion;
     delete clone.evidences; // Optional, can save DB space
     return clone;
 };
@@ -215,13 +216,26 @@ app.post('/api/auth/login', async (req, res) => {
             userId: user._id,
             username: user.username,
             name: user.name, // Add name to token
-            role: user.role
+            role: user.role,
+            sessionVersion: user.sessionVersion ?? 0
         };
         const token = jwt.sign(payload, getJwtSecret(), { expiresIn: '8h', algorithm: 'HS256' });
 
         res.json({ token, user: { username: user.username, name: user.name, role: user.role } });
     } catch (error) {
         res.status(500).json({ message: error.message });
+    }
+});
+
+app.post('/api/auth/logout', authMiddleware, async (req, res) => {
+    try {
+        await User.updateOne(
+            { _id: req.user.userId },
+            { $inc: { sessionVersion: 1 } }
+        );
+        res.status(200).json({ message: 'Sessão encerrada com sucesso.' });
+    } catch {
+        res.status(500).json({ message: 'Erro ao encerrar sessão.' });
     }
 });
 
@@ -322,6 +336,9 @@ app.post('/api/auth/reset-password', resetPasswordLimiter, async (req, res) => {
                     password: hashedPassword,
                     resetPasswordToken: null,
                     resetPasswordExpires: null
+                },
+                $inc: {
+                    sessionVersion: 1
                 }
             },
             { new: true }
@@ -441,7 +458,7 @@ app.post('/api/users/generate-username', authMiddleware, async (req, res) => {
 
 app.get('/api/users/all', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
     try {
-        const users = await User.find({}, '-password').sort({ username: 1 }).lean();
+        const users = await User.find({}, '-password -sessionVersion -resetPasswordToken -resetPasswordExpires').sort({ username: 1 }).lean();
         res.json(users);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -451,7 +468,7 @@ app.get('/api/users/all', authMiddleware, roleMiddleware(['admin', 'analyst']), 
 
 app.get('/api/users', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
     try {
-        const users = await User.find({ username: { $ne: 'admin' } }, '-password').sort({ username: 1 }).lean();
+        const users = await User.find({ username: { $ne: 'admin' } }, '-password -sessionVersion -resetPasswordToken -resetPasswordExpires').sort({ username: 1 }).lean();
         res.json(users);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -479,18 +496,26 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), 
             return res.status(403).json({ message: 'QAs não podem promover usuários a Administrador.' });
         }
 
+        const roleChanged = Boolean(role && role !== user.role);
+        const passwordChanged = typeof password === 'string' && password.trim() !== '';
+
         if (name) user.name = name;
         if (username) user.username = username;
         if (role) user.role = role;
-        if (password && password.trim() !== '') {
+        if (passwordChanged) {
             user.password = password;
+            user.resetPasswordToken = null;
+            user.resetPasswordExpires = null;
+        }
+        if (roleChanged || passwordChanged) {
+            user.sessionVersion = (user.sessionVersion ?? 0) + 1;
         }
 
         await user.save();
 
         const newLean = await User.findById(user._id).lean();
         let summary = `Perfil do usuário modificado.`;
-        if (password && password.trim() !== '') {
+        if (passwordChanged) {
             summary = `Senha do usuário redefinida.`;
         }
 

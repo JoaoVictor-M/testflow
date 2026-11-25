@@ -35,9 +35,15 @@ const call = (method, url, token) => {
 
 // Mesmas claims que o login emite.
 const tokenFor = (user) => jwt.sign(
-    { userId: user._id, username: user.username, name: user.name, role: user.role },
+    {
+        userId: user._id,
+        username: user.username,
+        name: user.name,
+        role: user.role,
+        sessionVersion: user.sessionVersion ?? 0
+    },
     jwtSecret,
-    { expiresIn: '1h' }
+    { expiresIn: '1h', algorithm: 'HS256' }
 );
 
 // Um usuário por perfil, com senha aleatória e e-mail de domínio reservado para testes.

@@ -76,17 +76,21 @@ describe('acesso por perfil e chamada direta', () => {
             for (const [method, url] of protectedRoutes()) {
                 const response = await callRoute(method, url);
                 assert.equal(response.status, 401, `${method} ${url}`);
-                assert.deepEqual(response.body, { message: 'Acesso negado. Token não fornecido.' });
+                assert.deepEqual(response.body, {
+                    code: 'AUTH_TOKEN_MISSING',
+                    message: 'Acesso negado. Token não fornecido.'
+                });
             }
         });
-    });
 
-    describe('legado: resposta para token inválido', () => {
-        test('com token inválido toda rota protegida responde 403', async () => {
+        test('com token inválido toda rota protegida responde 401', async () => {
             for (const [method, url] of protectedRoutes()) {
                 const response = await callRoute(method, url, 'token.invalido.qualquer');
-                assert.equal(response.status, 403, `${method} ${url}`);
-                assert.deepEqual(response.body, { message: 'Token inválido ou expirado.' });
+                assert.equal(response.status, 401, `${method} ${url}`);
+                assert.deepEqual(response.body, {
+                    code: 'AUTH_TOKEN_INVALID',
+                    message: 'Token inválido ou expirado.'
+                });
             }
         });
     });
