@@ -28,8 +28,9 @@ function renderFlow(initialEntry, login = vi.fn()) {
 
 function deferred() {
     let resolve;
-    const promise = new Promise((done) => { resolve = done; });
-    return { promise, resolve };
+    let reject;
+    const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
 }
 
 describe('acessibilidade do login', () => {
@@ -187,5 +188,98 @@ describe('acessibilidade da redefinição', () => {
 
         expect(password).toHaveFocus();
         expect(password).toHaveAttribute('aria-invalid', 'true');
+    });
+
+    test('botão de senha alterna por Enter e Espaço e mantém aria-pressed', async () => {
+        mockGet.mockResolvedValueOnce({ data: { valid: true, name: 'Ana', username: 'ana' } });
+        renderFlow('/reset-password/token-valido');
+        const user = userEvent.setup();
+        const password = await screen.findByLabelText('Nova Senha');
+
+        await user.tab();
+        const toggle = screen.getByRole('button', { name: 'Mostrar senha' });
+        expect(toggle).toHaveFocus();
+        await user.keyboard('{Enter}');
+        expect(password).toHaveAttribute('type', 'text');
+        expect(screen.getByRole('button', { name: 'Ocultar senha' })).toHaveAttribute('aria-pressed', 'true');
+
+        await user.keyboard(' ');
+        expect(password).toHaveAttribute('type', 'password');
+        expect(screen.getByRole('button', { name: 'Mostrar senha' })).toHaveAttribute('aria-pressed', 'false');
+        expect(toggle.className).toMatch(/focus-visible:ring/);
+        expect(toggle.className).not.toMatch(/(^|\s)focus:outline-none/);
+    });
+
+    async function fillValidForm(user) {
+        await user.type(await screen.findByLabelText('Nova Senha'), 'Senha@123');
+        await user.type(screen.getByLabelText('Confirmar Senha'), 'Senha@123');
+    }
+
+    test('envio marca aria-busy enquanto o POST não termina e volta ao normal no erro', async () => {
+        mockGet.mockResolvedValueOnce({ data: { valid: true, name: 'Ana', username: 'ana' } });
+        const post = deferred();
+        mockPost.mockReturnValueOnce(post.promise);
+        renderFlow('/reset-password/token-valido');
+        const user = userEvent.setup();
+        await fillValidForm(user);
+
+        await user.click(screen.getByRole('button', { name: 'Definir Senha e Entrar' }));
+
+        const submit = screen.getByRole('button', { name: /Definir Senha|Salvando|Processando/ });
+        expect(submit).toHaveAttribute('aria-busy', 'true');
+        expect(submit).toBeDisabled();
+        post.reject({ response: { status: 500, data: { message: 'Erro do servidor' } } });
+        await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'false'));
+        expect(submit).toBeEnabled();
+    });
+
+    test.each([
+        ['sem resposta do servidor', {}],
+        ['status 500', { response: { status: 500, data: { message: 'Erro do servidor' } } }],
+    ])('erro do POST (%s) mantém o formulário aberto para nova tentativa', async (_nome, error) => {
+        mockGet.mockResolvedValueOnce({ data: { valid: true, name: 'Ana', username: 'ana' } });
+        mockPost.mockRejectedValueOnce(error);
+        renderFlow('/reset-password/token-valido');
+        const user = userEvent.setup();
+        await fillValidForm(user);
+
+        await user.click(screen.getByRole('button', { name: 'Definir Senha e Entrar' }));
+
+        await waitFor(() => expect(mockPost).toHaveBeenCalledOnce());
+        expect(await screen.findByRole('button', { name: 'Definir Senha e Entrar' })).toBeEnabled();
+        expect(screen.getByLabelText('Nova Senha')).toBeInTheDocument();
+    });
+
+    test('POST com status 400 leva ao estado de link inválido com o foco no título', async () => {
+        mockGet.mockResolvedValueOnce({ data: { valid: true, name: 'Ana', username: 'ana' } });
+        mockPost.mockRejectedValueOnce({ response: { status: 400, data: { message: 'Token inválido ou expirado' } } });
+        renderFlow('/reset-password/token-valido');
+        const user = userEvent.setup();
+        await fillValidForm(user);
+
+        await user.click(screen.getByRole('button', { name: 'Definir Senha e Entrar' }));
+
+        expect(await screen.findByRole('heading', { name: 'Link Inválido ou Expirado' })).toHaveFocus();
+    });
+
+    test('Tentar novamente leva o foco ao status de validação e depois ao resultado', async () => {
+        mockGet.mockRejectedValueOnce({});
+        const retry = deferred();
+        mockGet.mockReturnValueOnce(retry.promise);
+        renderFlow('/reset-password/token-valido');
+        const user = userEvent.setup();
+        const button = await screen.findByRole('button', { name: 'Tentar novamente' });
+        expect(await screen.findByRole('heading', { name: 'Não foi possível validar o link' })).toHaveFocus();
+
+        button.focus();
+        await user.keyboard('{Enter}');
+
+        const status = screen.getByRole('status');
+        expect(status).toHaveTextContent('Validando link de redefinição...');
+        expect(status).toHaveFocus();
+        expect(document.body).not.toHaveFocus();
+
+        retry.resolve({ data: { valid: true, name: 'Ana', username: 'ana' } });
+        expect(await screen.findByLabelText('Nova Senha')).toHaveFocus();
     });
 });

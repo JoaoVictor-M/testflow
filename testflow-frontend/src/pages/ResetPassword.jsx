@@ -13,6 +13,7 @@ function ResetPassword() {
     const navigate = useNavigate();
     const mountedRef = useRef(true);
     const stateHeadingRef = useRef(null);
+    const validatingStatusRef = useRef(null);
     const passwordRef = useRef(null);
     const confirmRef = useRef(null);
     const passwordId = useId();
@@ -74,7 +75,9 @@ function ResetPassword() {
     useEffect(() => {
         if (validationState === 'valid') {
             passwordRef.current?.focus();
-        } else if (validationState !== 'validating') {
+        } else if (validationState === 'validating') {
+            validatingStatusRef.current?.focus();
+        } else {
             stateHeadingRef.current?.focus();
         }
     }, [validationState]);
@@ -138,7 +141,7 @@ function ResetPassword() {
                     <div className="flex justify-center mb-4">
                         <div className="w-10 h-10 border-4 border-blue-200 dark:border-blue-900 border-t-blue-600 dark:border-t-blue-500 rounded-full animate-spin" />
                     </div>
-                    <p role="status" className="text-gray-600 dark:text-gray-300 text-sm">Validando link de redefinição...</p>
+                    <p ref={validatingStatusRef} tabIndex={-1} role="status" className="text-gray-600 dark:text-gray-300 text-sm focus:outline-none">Validando link de redefinição...</p>
                 </div>
             </div>
         );
@@ -257,7 +260,7 @@ function ResetPassword() {
                                 type="button"
                                 aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
                                 aria-pressed={showPassword}
-                                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 focus:outline-none transition-colors"
+                                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded-r-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors"
                                 onClick={() => setShowPassword(!showPassword)}
                             >
                                 {showPassword ? (
