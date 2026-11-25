@@ -26,6 +26,11 @@ function renderFlow(initialEntry, login = vi.fn()) {
     );
 }
 
+// O foco é movido em efeito, depois da pintura: o teste espera por ele em vez de supor a ordem.
+async function expectFocus(element) {
+    await waitFor(() => expect(element).toHaveFocus());
+}
+
 function deferred() {
     let resolve;
     let reject;
@@ -118,8 +123,7 @@ describe('acessibilidade do esqueci a senha', () => {
 
         await user.click(screen.getByRole('button', { name: 'Enviar Link de Recuperação' }));
 
-        const alert = await screen.findByRole('alert');
-        expect(alert).toHaveFocus();
+        await expectFocus(await screen.findByRole('alert'));
     });
 
     test('confirmação recebe o foco ao trocar de tela', async () => {
@@ -131,7 +135,7 @@ describe('acessibilidade do esqueci a senha', () => {
 
         await user.click(screen.getByRole('button', { name: 'Enviar Link de Recuperação' }));
 
-        expect(await screen.findByRole('heading', { name: 'Verifique seu Email' })).toHaveFocus();
+        await expectFocus(await screen.findByRole('heading', { name: 'Verifique seu Email' }));
     });
 });
 
@@ -153,7 +157,7 @@ describe('acessibilidade da redefinição', () => {
         mockGet.mockResolvedValueOnce({ data: { valid: false } });
         renderFlow('/reset-password/token-ruim');
 
-        expect(await screen.findByRole('heading', { name: 'Link Inválido ou Expirado' })).toHaveFocus();
+        await expectFocus(await screen.findByRole('heading', { name: 'Link Inválido ou Expirado' }));
     });
 
     test('formulário tem campos nomeados, foco inicial e foco no campo com erro', async () => {
@@ -162,7 +166,7 @@ describe('acessibilidade da redefinição', () => {
         const user = userEvent.setup();
 
         const password = await screen.findByLabelText('Nova Senha');
-        expect(password).toHaveFocus();
+        await expectFocus(password);
         const confirm = screen.getByLabelText('Confirmar Senha');
         const toggle = screen.getByRole('button', { name: 'Mostrar senha' });
         expect(toggle).toHaveAttribute('aria-pressed', 'false');
@@ -259,7 +263,7 @@ describe('acessibilidade da redefinição', () => {
 
         await user.click(screen.getByRole('button', { name: 'Definir Senha e Entrar' }));
 
-        expect(await screen.findByRole('heading', { name: 'Link Inválido ou Expirado' })).toHaveFocus();
+        await expectFocus(await screen.findByRole('heading', { name: 'Link Inválido ou Expirado' }));
     });
 
     test('Tentar novamente leva o foco ao status de validação e depois ao resultado', async () => {
@@ -269,17 +273,17 @@ describe('acessibilidade da redefinição', () => {
         renderFlow('/reset-password/token-valido');
         const user = userEvent.setup();
         const button = await screen.findByRole('button', { name: 'Tentar novamente' });
-        expect(await screen.findByRole('heading', { name: 'Não foi possível validar o link' })).toHaveFocus();
+        await expectFocus(await screen.findByRole('heading', { name: 'Não foi possível validar o link' }));
 
         button.focus();
         await user.keyboard('{Enter}');
 
         const status = screen.getByRole('status');
         expect(status).toHaveTextContent('Validando link de redefinição...');
-        expect(status).toHaveFocus();
+        await expectFocus(status);
         expect(document.body).not.toHaveFocus();
 
         retry.resolve({ data: { valid: true, name: 'Ana', username: 'ana' } });
-        expect(await screen.findByLabelText('Nova Senha')).toHaveFocus();
+        await expectFocus(await screen.findByLabelText('Nova Senha'));
     });
 });
