@@ -1,16 +1,54 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import { StrictMode, useContext } from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { toast } from 'react-hot-toast/headless';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import api from '../src/api';
+import PrivateRoute from '../src/components/PrivateRoute';
 import { AuthContext } from '../src/context/AuthContext';
 import { AuthProvider } from '../src/context/AuthProvider';
 import { fakeToken } from './support/token';
 
 const claims = { userId: 'u1', username: 'ana', name: 'Ana Analista', role: 'analyst' };
+const viewerClaims = { userId: 'u1', username: 'vitoria.viewer', name: 'Vitoria Viewer', role: 'viewer', sessionVersion: 0 };
+const otherClaims = { userId: 'u2', username: 'bruno.admin', name: 'Bruno Admin', role: 'admin', sessionVersion: 0 };
 
 // StrictMode executa os efeitos de mount duas vezes, o que expõe qualquer restauração de sessão.
 const wrapper = ({ children }) => <StrictMode><AuthProvider>{children}</AuthProvider></StrictMode>;
 const mountProvider = () => renderHook(() => useContext(AuthContext), { wrapper });
+
+function RouteProbe({ label, onContext }) {
+    const auth = useContext(AuthContext);
+    onContext(auth);
+    return (
+        <div>
+            <p>{label}</p>
+            {auth.sessionNotice && <div role="alert">{auth.sessionNotice}</div>}
+        </div>
+    );
+}
+
+function mountApp(initialPath = '/login') {
+    let latestAuth = null;
+    const capture = (auth) => { latestAuth = auth; };
+
+    const view = render(
+        <StrictMode>
+            <AuthProvider>
+                <MemoryRouter initialEntries={[initialPath]}>
+                    <Routes>
+                        <Route path="/login" element={<RouteProbe label="Tela de login" onContext={capture} />} />
+                        <Route element={<PrivateRoute />}>
+                            <Route path="/" element={<RouteProbe label="Área protegida" onContext={capture} />} />
+                        </Route>
+                    </Routes>
+                </MemoryRouter>
+            </AuthProvider>
+        </StrictMode>
+    );
+
+    return { view, getAuth: () => latestAuth };
+}
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -67,5 +105,267 @@ describe('login e logout no DOM', () => {
 
         expect(localStorage.getItem('token')).toBeNull();
         expect(result.current.user).toBeNull();
+    });
+});
+
+describe('tratamento centralizado de expiração, 401, 403, rede e múltiplas abas', () => {
+    test('401 em rota protegida limpa sessão, redireciona para login com aviso e deduplica rajada', async () => {
+        const token = fakeToken(viewerClaims);
+        const toastError = vi.spyOn(toast, 'error');
+        const originalAdapter = api.defaults.adapter;
+
+        api.defaults.adapter = vi.fn(async (config) => {
+            if (config.url === '/auth/login') {
+                return {
+                    data: { token, user: { username: viewerClaims.username, name: viewerClaims.name, role: viewerClaims.role } },
+                    status: 200,
+                    statusText: 'OK',
+                    headers: {},
+                    config
+                };
+            }
+            const err = new Error('Unauthorized');
+            err.config = config;
+            err.response = {
+                status: 401,
+                data: { code: 'AUTH_SESSION_EXPIRED', message: 'Token inválido ou expirado.' }
+            };
+            throw err;
+        });
+
+        try {
+            const { getAuth } = mountApp('/login');
+            await act(async () => {
+                await getAuth().login('vitoria.viewer', 'senha');
+            });
+
+            expect(localStorage.getItem('token')).toBe(token);
+
+            await act(async () => {
+                await Promise.allSettled([
+                    api.get('/projects'),
+                    api.get('/stats'),
+                    api.get('/responsaveis')
+                ]);
+            });
+
+            expect(localStorage.getItem('token')).toBeNull();
+            expect(getAuth().user).toBeNull();
+            expect(toastError).toHaveBeenCalledTimes(1);
+            expect(screen.getByText('Tela de login')).toBeInTheDocument();
+            expect(screen.getByRole('alert')).toHaveTextContent(/sessão expirou/i);
+        } finally {
+            api.defaults.adapter = originalAdapter;
+        }
+    });
+
+    test('403 por permissão insuficiente, erro de rede e 503 não encerram a sessão', async () => {
+        const token = fakeToken(viewerClaims);
+        const originalAdapter = api.defaults.adapter;
+
+        api.defaults.adapter = vi.fn(async (config) => {
+            if (config.url === '/auth/login') {
+                return {
+                    data: { token, user: { username: viewerClaims.username, name: viewerClaims.name, role: viewerClaims.role } },
+                    status: 200,
+                    statusText: 'OK',
+                    headers: {},
+                    config
+                };
+            }
+            if (config.url === '/audit') {
+                const err = new Error('Forbidden');
+                err.config = config;
+                err.response = { status: 403, data: { message: 'Acesso Proibido' } };
+                throw err;
+            }
+            if (config.url === '/projects') {
+                const err = new Error('Network Error');
+                err.code = 'ERR_NETWORK';
+                err.config = config;
+                throw err;
+            }
+            const err = new Error('Service Unavailable');
+            err.config = config;
+            err.response = { status: 503, data: { code: 'AUTH_SERVICE_UNAVAILABLE', message: 'Indisponível' } };
+            throw err;
+        });
+
+        try {
+            const { getAuth } = mountApp('/login');
+            await act(async () => {
+                await getAuth().login('vitoria.viewer', 'senha');
+            });
+
+            await act(async () => {
+                await Promise.allSettled([
+                    api.get('/audit'),
+                    api.get('/projects'),
+                    api.get('/stats')
+                ]);
+            });
+
+            expect(getAuth().user).toEqual(expect.objectContaining({ userId: 'u1', role: 'viewer' }));
+            expect(localStorage.getItem('token')).toBe(token);
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        } finally {
+            api.defaults.adapter = originalAdapter;
+        }
+    });
+
+    test('múltiplas abas: logout em outra aba encerra sessão local com aviso', async () => {
+        const token = fakeToken(viewerClaims);
+        vi.spyOn(api, 'post').mockResolvedValue({
+            data: { token, user: { username: viewerClaims.username, name: viewerClaims.name, role: viewerClaims.role } }
+        });
+
+        const { getAuth } = mountApp('/login');
+        await act(async () => {
+            await getAuth().login('vitoria.viewer', 'senha');
+        });
+
+        act(() => {
+            window.dispatchEvent(new StorageEvent('storage', {
+                key: 'token',
+                oldValue: token,
+                newValue: null
+            }));
+        });
+
+        expect(getAuth().user).toBeNull();
+        expect(screen.getByRole('alert')).toHaveTextContent(/outra aba/i);
+    });
+
+    test('múltiplas abas: login de outra conta encerra aba atual sem apagar token da nova aba', async () => {
+        const token1 = fakeToken(viewerClaims);
+        const token2 = fakeToken(otherClaims);
+        vi.spyOn(api, 'post').mockResolvedValue({
+            data: { token: token1, user: { username: viewerClaims.username, name: viewerClaims.name, role: viewerClaims.role } }
+        });
+
+        const { getAuth } = mountApp('/login');
+        await act(async () => {
+            await getAuth().login('vitoria.viewer', 'senha');
+        });
+
+        localStorage.setItem('token', token2);
+        act(() => {
+            window.dispatchEvent(new StorageEvent('storage', {
+                key: 'token',
+                oldValue: token1,
+                newValue: token2
+            }));
+        });
+
+        expect(getAuth().user).toBeNull();
+        expect(localStorage.getItem('token')).toBe(token2);
+        expect(screen.getByRole('alert')).toHaveTextContent(/outra conta|outra aba/i);
+    });
+
+    test('múltiplas abas: novo login da mesma conta preserva aba ativa e aba deslogada não entra sozinha', async () => {
+        const token1 = fakeToken(viewerClaims);
+        const updatedToken = fakeToken({ ...viewerClaims, name: 'Vitoria Atualizada' });
+
+        const guest = mountApp('/login');
+        localStorage.setItem('token', token1);
+        act(() => {
+            window.dispatchEvent(new StorageEvent('storage', {
+                key: 'token',
+                oldValue: null,
+                newValue: token1
+            }));
+        });
+        expect(guest.getAuth().user).toBeNull();
+        guest.view.unmount();
+
+        vi.spyOn(api, 'post').mockResolvedValue({
+            data: { token: token1, user: { username: viewerClaims.username, name: viewerClaims.name, role: viewerClaims.role } }
+        });
+        const logged = mountApp('/login');
+        await act(async () => {
+            await logged.getAuth().login('vitoria.viewer', 'senha');
+        });
+
+        localStorage.setItem('token', updatedToken);
+        act(() => {
+            window.dispatchEvent(new StorageEvent('storage', {
+                key: 'token',
+                oldValue: token1,
+                newValue: updatedToken
+            }));
+        });
+
+        expect(logged.getAuth().user).toEqual(expect.objectContaining({
+            userId: 'u1',
+            name: 'Vitoria Atualizada'
+        }));
+    });
+
+    test('401 no login por credenciais inválidas não exibe alerta de sessão expirada', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const originalAdapter = api.defaults.adapter;
+
+        api.defaults.adapter = vi.fn(async (config) => {
+            const err = new Error('Unauthorized');
+            err.config = config;
+            err.response = { status: 401, data: { message: 'Credenciais inválidas' } };
+            throw err;
+        });
+
+        try {
+            const { getAuth } = mountApp('/login');
+            let ok;
+            await act(async () => {
+                ok = await getAuth().login('vitoria.viewer', 'errada');
+            });
+
+            expect(ok).toBe(false);
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        } finally {
+            api.defaults.adapter = originalAdapter;
+        }
+    });
+
+    test('logout explícito revoga token no servidor sem disparar aviso de expiração mesmo se servidor responder 401', async () => {
+        const token = fakeToken(viewerClaims);
+        const toastError = vi.spyOn(toast, 'error');
+        const originalAdapter = api.defaults.adapter;
+        const calls = [];
+
+        api.defaults.adapter = vi.fn(async (config) => {
+            calls.push({ url: config.url, auth: config.headers?.Authorization, skip: config.skipAuthHandling });
+            if (config.url === '/auth/login') {
+                return {
+                    data: { token, user: { username: viewerClaims.username, name: viewerClaims.name, role: viewerClaims.role } },
+                    status: 200,
+                    statusText: 'OK',
+                    headers: {},
+                    config
+                };
+            }
+            const err = new Error('Already expired');
+            err.config = config;
+            err.response = { status: 401, data: { code: 'AUTH_SESSION_EXPIRED' } };
+            throw err;
+        });
+
+        try {
+            const { getAuth } = mountApp('/login');
+            await act(async () => {
+                await getAuth().login('vitoria.viewer', 'senha');
+            });
+
+            await act(async () => {
+                getAuth().logout();
+            });
+
+            expect(localStorage.getItem('token')).toBeNull();
+            expect(getAuth().user).toBeNull();
+            expect(calls.some((c) => c.url === '/auth/logout' && c.auth === `Bearer ${token}`)).toBe(true);
+            expect(toastError).not.toHaveBeenCalled();
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        } finally {
+            api.defaults.adapter = originalAdapter;
+        }
     });
 });
