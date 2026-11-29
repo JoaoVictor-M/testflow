@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../api';
 import toast from 'react-hot-toast/headless';
@@ -12,6 +12,12 @@ function ResetPassword() {
     const { token: paramToken } = useParams();
     const navigate = useNavigate();
     const mountedRef = useRef(true);
+    const stateHeadingRef = useRef(null);
+    const validatingStatusRef = useRef(null);
+    const passwordRef = useRef(null);
+    const confirmRef = useRef(null);
+    const passwordId = useId();
+    const confirmId = useId();
 
     const [token] = useState(paramToken || '');
     const [validationState, setValidationState] = useState(paramToken ? 'validating' : 'invalid');
@@ -22,6 +28,7 @@ function ResetPassword() {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
     const [showCreditsModal, setShowCreditsModal] = useState(false);
+    const [invalidField, setInvalidField] = useState(null);
 
     const [userData, setUserData] = useState(null);
 
@@ -65,6 +72,16 @@ function ResetPassword() {
         };
     }, [validateToken]);
 
+    useEffect(() => {
+        if (validationState === 'valid') {
+            passwordRef.current?.focus();
+        } else if (validationState === 'validating') {
+            validatingStatusRef.current?.focus();
+        } else {
+            stateHeadingRef.current?.focus();
+        }
+    }, [validationState]);
+
     const goToLogin = (state) => {
         window.history.replaceState(null, '', APP_BASE_PATH);
         navigate('/login', { replace: true, state });
@@ -74,14 +91,20 @@ function ResetPassword() {
         e.preventDefault();
 
         if (password !== confirmPassword) {
+            setInvalidField('confirm');
+            confirmRef.current?.focus();
             toast.error('As senhas não coincidem.');
             return;
         }
 
         if (!PASSWORD_REGEX.test(password)) {
+            setInvalidField('password');
+            passwordRef.current?.focus();
             toast.error('A senha não atende aos requisitos de segurança.');
             return;
         }
+
+        setInvalidField(null);
 
         setIsSubmitting(true);
         try {
@@ -118,7 +141,7 @@ function ResetPassword() {
                     <div className="flex justify-center mb-4">
                         <div className="w-10 h-10 border-4 border-blue-200 dark:border-blue-900 border-t-blue-600 dark:border-t-blue-500 rounded-full animate-spin" />
                     </div>
-                    <p className="text-gray-600 dark:text-gray-300 text-sm">Validando link de redefinição...</p>
+                    <p ref={validatingStatusRef} tabIndex={-1} role="status" className="text-gray-600 dark:text-gray-300 text-sm focus:outline-none">Validando link de redefinição...</p>
                 </div>
             </div>
         );
@@ -138,7 +161,7 @@ function ResetPassword() {
                             </svg>
                         </div>
                     </div>
-                    <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-2">{heading}</h2>
+                    <h2 ref={stateHeadingRef} tabIndex={-1} className="text-xl font-bold text-gray-900 dark:text-white mb-2 focus:outline-none">{heading}</h2>
                     <p role="alert" className="text-gray-600 dark:text-gray-300 mb-6">{validationMessage}</p>
                     <div className="flex flex-col gap-3">
                         <button
@@ -172,7 +195,7 @@ function ResetPassword() {
                             </svg>
                         </div>
                     </div>
-                    <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-2">Link Inválido ou Expirado</h2>
+                    <h2 ref={stateHeadingRef} tabIndex={-1} className="text-xl font-bold text-gray-900 dark:text-white mb-2 focus:outline-none">Link Inválido ou Expirado</h2>
                     <p className="text-gray-600 dark:text-gray-300 mb-6">Não foi possível verificar a solicitação de redefinição de senha.</p>
                     <button
                         type="button"
@@ -207,7 +230,7 @@ function ResetPassword() {
                 <form className="space-y-6" onSubmit={handleSubmit}>
                     <div className="relative group">
                         <div className="flex justify-between items-center mb-2">
-                            <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200">Nova Senha</label>
+                            <label htmlFor={passwordId} className="block text-sm font-semibold text-gray-700 dark:text-gray-200">Nova Senha</label>
                             <HelpTooltip label="Requisitos da senha">
                                 <p className="font-bold mb-2 text-sm text-blue-200">Sua senha deve conter:</p>
                                 <ul className="space-y-1 text-gray-300">
@@ -222,6 +245,10 @@ function ResetPassword() {
 
                         <div className="relative">
                             <input
+                                id={passwordId}
+                                ref={passwordRef}
+                                autoComplete="new-password"
+                                aria-invalid={invalidField === 'password'}
                                 type={showPassword ? "text" : "password"}
                                 required
                                 className={`w-full input-style pr-10 py-3 ${password && !PASSWORD_REGEX.test(password) ? 'border-red-500 focus:ring-red-500 bg-red-50 dark:bg-red-900/10' : ''}`}
@@ -232,7 +259,8 @@ function ResetPassword() {
                             <button
                                 type="button"
                                 aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 focus:outline-none transition-colors"
+                                aria-pressed={showPassword}
+                                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded-r-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors"
                                 onClick={() => setShowPassword(!showPassword)}
                             >
                                 {showPassword ? (
@@ -250,8 +278,12 @@ function ResetPassword() {
                     </div>
 
                     <div>
-                        <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">Confirmar Senha</label>
+                        <label htmlFor={confirmId} className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-2">Confirmar Senha</label>
                         <input
+                            id={confirmId}
+                            ref={confirmRef}
+                            autoComplete="new-password"
+                            aria-invalid={invalidField === 'confirm'}
                             type={showPassword ? "text" : "password"}
                             required
                             className="w-full input-style py-3"
@@ -265,6 +297,7 @@ function ResetPassword() {
                     <button
                         type="submit"
                         disabled={isSubmitting}
+                        aria-busy={isSubmitting}
                         className={`w-full flex justify-center py-3 px-4 border border-transparent rounded-lg shadow-lg text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-500/50 transition-all transform hover:scale-[1.01] active:scale-[0.99] ${isSubmitting ? 'opacity-70 cursor-not-allowed' : ''}`}
                     >
                         {isSubmitting ? (
