@@ -1,8 +1,11 @@
 const { logger } = require('./utils/logger');
 const { getJwtSecret } = require('./config/jwt');
+const { getHttpOriginConfig, getRuntimeConfig, isCorsOriginAllowed } = require('./config/runtime');
 
+let httpOriginConfig;
 try {
     getJwtSecret();
+    httpOriginConfig = require.main === module ? getRuntimeConfig() : getHttpOriginConfig();
 } catch (error) {
     if (require.main === module) {
         logger.error(error.message, { code: error.code });
@@ -54,13 +57,22 @@ const cleanAuditData = (doc) => {
     return clone;
 };
 
-const ALLOWLIST_PATH = path.join(__dirname, 'config', 'allowlist.json');
+const DEFAULT_ALLOWLIST_PATH = path.join(__dirname, 'config', 'allowlist.json');
+const ALLOWLIST_PATH = process.env.ALLOWLIST_PATH ? path.resolve(process.env.ALLOWLIST_PATH) : DEFAULT_ALLOWLIST_PATH;
+
+const readAllowlist = () => {
+    const sourcePath = fs.existsSync(ALLOWLIST_PATH) // eslint-disable-line security/detect-non-literal-fs-filename
+        ? ALLOWLIST_PATH
+        : (fs.existsSync(DEFAULT_ALLOWLIST_PATH) ? DEFAULT_ALLOWLIST_PATH : null);
+    if (!sourcePath) return null;
+    return JSON.parse(fs.readFileSync(sourcePath, 'utf8')); // eslint-disable-line security/detect-non-literal-fs-filename
+};
 
 const validateLinkDemanda = (link) => {
     if (!link) return true;
-    if (!fs.existsSync(ALLOWLIST_PATH)) return true;  
     try {
-        const allowlist = JSON.parse(fs.readFileSync(ALLOWLIST_PATH, 'utf8'));  
+        const allowlist = readAllowlist();
+        if (allowlist === null) return true;
         for (const key in allowlist) {
             if (link.startsWith(allowlist[key])) {
                 return true;
@@ -73,7 +85,6 @@ const validateLinkDemanda = (link) => {
 };
 
 const app = express();
-const PORT = 3000;
 const helmet = require('helmet');
 
 app.use(helmet({
@@ -119,33 +130,18 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-const allowedOrigins = process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(',') : ['http://localhost', 'http://localhost:5173', 'http://localhost:3000'];
-
 app.use(cors({
     origin: (origin, callback) => {
-        // Allow requests with no origin (like internal curl/ZAP checks) or if valid
-        if (!origin || allowedOrigins.includes('*')) {
-            return callback(null, true);
-        }
-
-        // Permite se a origem exata bater, ou se a origem disparadora (ex: https://localhost)
-        // for o começo da URL do FRONTEND_URL (ex: https://localhost/testflow)
-        const isAllowed = allowedOrigins.some(allowed =>
-            origin === allowed || allowed.startsWith(origin)
-        );
-
-        if (isAllowed) {
+        if (isCorsOriginAllowed(origin, httpOriginConfig.allowedOrigins)) {
             callback(null, true);
         } else {
-            callback(null, false); // Blocks CORS injection for unverified origins
+            callback(null, false);
         }
     },
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
     credentials: true,
     optionsSuccessStatus: 204
 }));
-
-const MONGO_URI = process.env.MONGO_URI || 'mongodb://mongodb-service:27017/testflow-db';
 
 
 
@@ -276,8 +272,7 @@ app.post('/api/auth/forgot-password', forgotPasswordLimiter, async (req, res) =>
 
             await user.save();
 
-            const frontendUrl = process.env.FRONTEND_URL || 'http://localhost/testflow';
-            const resetLink = `${frontendUrl}/reset-password/${token}`;
+            const resetLink = `${httpOriginConfig.publicUrl}/reset-password/${token}`;
 
             sendResetPasswordEmail(user.email, user.name, resetLink)
                 .catch(err => logger.error('Erro ao enviar email de reset', { err }));
@@ -403,8 +398,7 @@ app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), async 
         await logAudit('CREATE', 'User', newUser._id, req.user.userId, { new: cleanAuditData(newLean) });
 
         // Generate Link
-        const frontendUrl = process.env.FRONTEND_URL || 'http://localhost';
-        const setupLink = `${frontendUrl}/reset-password/${token}`;
+        const setupLink = `${httpOriginConfig.publicUrl}/reset-password/${token}`;
 
         // Send email (failed email should not rollback user creation, but log error)
         sendInviteEmail(email, username, name, setupLink)
@@ -617,8 +611,7 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (
             const newLean = await User.findById(savedUser._id).lean();
             await logAudit('CREATE', 'User', savedUser._id, req.user.userId, { new: cleanAuditData(newLean) });
 
-            const frontendUrl = process.env.FRONTEND_URL || 'http://localhost';
-            const setupLink = `${frontendUrl}/reset-password/${token}`;
+            const setupLink = `${httpOriginConfig.publicUrl}/reset-password/${token}`;
 
             // Use the queue-enabled send function
             sendInviteEmail(userData.email, username, userData.name, setupLink)
@@ -831,12 +824,8 @@ app.get('/api/system/version', async (req, res) => {
 
 app.get('/api/config/allowlist', authMiddleware, (req, res) => {
     try {
-        if (fs.existsSync(ALLOWLIST_PATH)) {  
-            const data = JSON.parse(fs.readFileSync(ALLOWLIST_PATH, 'utf8'));  
-            res.json(data);
-        } else {
-            res.json({});
-        }
+        const data = readAllowlist();
+        res.json(data ?? {});
     } catch {
         res.status(500).json({ message: 'Erro ao carregar allowlist' });
     }
@@ -848,8 +837,8 @@ app.post('/api/config/allowlist', authMiddleware, roleMiddleware(['admin']), (re
         if (!newData || typeof newData !== 'object') {
             return res.status(400).json({ message: 'Formato inválido. Esperado um objeto JSON.' });
         }
-        // Write the file
-        fs.writeFileSync(ALLOWLIST_PATH, JSON.stringify(newData, null, 2), 'utf8');  
+        fs.mkdirSync(path.dirname(ALLOWLIST_PATH), { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
+        fs.writeFileSync(ALLOWLIST_PATH, JSON.stringify(newData, null, 2), 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename
         res.json({ message: 'Allowlist atualizada com sucesso', data: newData });
     } catch (error) {
         logger.error('Erro ao salvar allowlist', { err: error });
@@ -1644,13 +1633,37 @@ app.use((err, req, res, next) => {
 
 // Conecta ao MongoDB e abre a porta; os testes importam só o app e controlam a conexão.
 const start = () => {
-    getJwtSecret();
-    mongoose.connect(MONGO_URI)
-        .then(() => logger.info('Conexão com o MongoDB estabelecida'))
-        .catch((error) => logger.error('Erro ao conectar no MongoDB', { err: error }));
+    let runtimeConfig;
+    try {
+        getJwtSecret();
+        runtimeConfig = getRuntimeConfig();
+    } catch (error) {
+        logger.error(error.message, { code: error.code });
+        process.exit(1);
+    }
 
-    return app.listen(PORT, () => {
-        logger.info('Backend rodando', { port: PORT });
+    if (runtimeConfig.mongoAuthMode === 'legacy-no-auth') {
+        logger.warn('Conectando ao MongoDB com política explícita legacy-no-auth', {
+            hosts: runtimeConfig.mongoHosts,
+            database: runtimeConfig.mongoDatabase,
+        });
+    }
+
+    mongoose.connect(runtimeConfig.mongoUri)
+        .then(() => logger.info('Conexão com o MongoDB estabelecida', {
+            hosts: runtimeConfig.mongoHosts,
+            database: runtimeConfig.mongoDatabase,
+            authMode: runtimeConfig.mongoAuthMode,
+        }))
+        .catch((error) => logger.error('Erro ao conectar no MongoDB', {
+            code: error?.code,
+            name: error?.name,
+            hosts: runtimeConfig.mongoHosts,
+            database: runtimeConfig.mongoDatabase,
+        }));
+
+    return app.listen(runtimeConfig.port, () => {
+        logger.info('Backend rodando', { port: runtimeConfig.port });
     });
 };
 
