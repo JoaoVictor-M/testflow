@@ -7,13 +7,19 @@ cd "$(dirname "$0")/../.."
 PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe
 TESTFLOW_CI_WEB=1
 TESTFLOW_CI_SERVICES='mongodb-service backend-service frontend-service nginx-service'
+npm_cache="${HOME:?set HOME}/.cache/tf-scanners/npm"
+if ! mkdir -p "$npm_cache" 2>/dev/null || [ ! -d "$npm_cache" ] || [ ! -w "$npm_cache" ]; then
+  echo "ci-e2e: cache directory '$npm_cache' must exist and be writable; run: mkdir -p \"$npm_cache\"" >&2
+  exit 1
+fi
 rm -rf reports/e2e
 open_ci_stack
 # The image carries the browsers; npm only installs the test runner, without install scripts.
 output="$ci_directory/e2e.out"
 status=0
 docker run --rm --init --shm-size=1g --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI \
-  -e npm_config_cache=/work/.cache/npm --env-file "$ci_directory/e2e.env" \
+  --mount "type=bind,source=$npm_cache,target=/cache/npm" -e npm_config_cache=/cache/npm \
+  --env-file "$ci_directory/e2e.env" \
   --network "${TESTFLOW_CI_PROJECT}_default" -v "$PWD":/work -w /work/tests/e2e "$PLAYWRIGHT_IMAGE" \
   sh -c 'npm ci --ignore-scripts --no-audit --no-fund && npx playwright test' > "$output" 2>&1 || status=$?
 # The CI log shows the output, so it is printed without the administrator's generated password, and

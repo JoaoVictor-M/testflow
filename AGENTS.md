@@ -115,6 +115,7 @@ Posso versionar na main?
 - Antes de cada commit, confira o que está em stage: nada de dado pessoal, caminho da máquina ou
   segredo.
 - Docker: o host roda outros projetos. Mexa só em recursos `testflow`; nunca `prune` geral,
-  `--privileged`, rede do host, nem `down -v` ou remoção dos volumes `mongo-data` e
-  `evidencias_testes`.
+  `--privileged` ou rede do host. `down -v` e remoção de imagem são permitidos só nos projetos
+  descartáveis `testflow-teste-*`; no projeto `testflow` e nos dados reais (`mongo-data`,
+  `evidencias_testes`), continuam proibidos.
 - A mesma falha depois de 3 tentativas: pare a tarefa, marque bloqueada com o motivo e siga.

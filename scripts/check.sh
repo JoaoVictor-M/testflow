@@ -25,6 +25,8 @@ E2E=tests/e2e
 REPORTS=reports
 SEMGREP_RULES='p/owasp-top-ten p/nodejs p/javascript p/react p/secrets'
 WORKTREE=$(basename "$PWD" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n_-' '-')
+TEST_PROJECT="testflow-teste-$WORKTREE"
+CACHE_DIR="${HOME:?set HOME}/.cache/tf-scanners"
 
 # In a git worktree .git is a file that points to a directory outside the checkout; mount it so git
 # works inside the containers.
@@ -34,10 +36,21 @@ if [ -f .git ]; then
   git_mount="-v $common:$common"
 fi
 
+ensure_cache() {
+  if ! mkdir -p "$CACHE_DIR/npm" "$CACHE_DIR/trivy" "$CACHE_DIR/semgrep" 2>/dev/null \
+    || [ ! -d "$CACHE_DIR/npm" ] || [ ! -w "$CACHE_DIR/npm" ] \
+    || [ ! -d "$CACHE_DIR/trivy" ] || [ ! -w "$CACHE_DIR/trivy" ] \
+    || [ ! -d "$CACHE_DIR/semgrep" ] || [ ! -w "$CACHE_DIR/semgrep" ]; then
+    echo "check.sh: cache directory '$CACHE_DIR' must exist and be writable; run: mkdir -p \"$CACHE_DIR/npm\" \"$CACHE_DIR/trivy\" \"$CACHE_DIR/semgrep\"" >&2
+    exit 1
+  fi
+}
+
 run() {
+  ensure_cache
   # shellcheck disable=SC2086 # git_mount is a flag pair or empty
-  docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI -e npm_config_cache=/work/.cache/npm \
-    -v "$PWD":/work $git_mount -w /work "$@"
+  docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI -e npm_config_cache=/cache/npm \
+    --mount "type=bind,source=$CACHE_DIR,target=/cache" -v "$PWD":/work $git_mount -w /work "$@"
 }
 # node <directory> <command>: a shell command in the Node image, inside one of the projects.
 node() { run -w "/work/$1" "$NODE_IMAGE" sh -c "$2"; }
@@ -49,19 +62,27 @@ check() {
     build-inputs)
       ci_node=$(run "$NODE_IMAGE" node -p process.versions.node)
       ci_npm=$(run "$NODE_IMAGE" npm --version)
+      image_tag=""
+      trap '[ -z "$image_tag" ] || docker image rm "$image_tag" >/dev/null 2>&1 || true' EXIT
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
       for target_spec in "base:$BACK" "prod:$BACK" "base:$FRONT"; do
         stage=${target_spec%%:*}
         dir=${target_spec#*:}
-        image_id=$(docker build --quiet --target "$stage" "$dir")
-        actual_node=$(docker run --rm "$image_id" node -p process.versions.node)
+        image_tag="${TEST_PROJECT}:${dir}-${stage}"
+        docker build --quiet --target "$stage" -t "$image_tag" "$dir" >/dev/null
+        actual_node=$(docker run --rm "$image_tag" node -p process.versions.node)
         [ -n "$ci_node" ] && [ "$actual_node" = "$ci_node" ] \
           || { echo "build-inputs: $dir ($stage) Node '$actual_node' != CI '$ci_node'" >&2; exit 1; }
         if [ "$stage" = base ]; then
-          actual_npm=$(docker run --rm "$image_id" npm --version)
+          actual_npm=$(docker run --rm "$image_tag" npm --version)
           [ -n "$ci_npm" ] && [ "$actual_npm" = "$ci_npm" ] \
             || { echo "build-inputs: $dir ($stage) npm '$actual_npm' != CI '$ci_npm'" >&2; exit 1; }
         fi
+        docker image rm "$image_tag" >/dev/null 2>&1 || true
+        image_tag=""
       done
+      trap - EXIT INT TERM
       mkdir -p "$REPORTS/build-inputs"
       run -e "TESTFLOW_NODE_IMAGE=$NODE_IMAGE" "$NODE_IMAGE" sh -eu -c '
         tmp=$(mktemp -d /tmp/testflow-build-inputs-XXXXXX)
@@ -88,18 +109,20 @@ check() {
       ;;
     audit) for dir in "$BACK" "$FRONT" "$E2E"; do node "$dir" 'npm audit'; done ;;
     image-scan)
-      image_tag="testflow-ci-backend-$WORKTREE:prod"
-      docker build --target prod -t "$image_tag" "$BACK"
-      mkdir -p .cache/trivy
+      ensure_cache
+      image_tag="${TEST_PROJECT}:backend-prod"
+      mkdir -p .cache
       # Scan a saved image instead of giving the scanner access to the Docker socket.
       archive=$(mktemp "$PWD/.cache/testflow-image.XXXXXX.tar")
-      trap 'rm -f "$archive"' EXIT
+      trap 'rm -f "$archive"; docker image rm "$image_tag" >/dev/null 2>&1 || true' EXIT
       trap 'exit 130' INT
       trap 'exit 143' TERM
+      docker build --target prod -t "$image_tag" "$BACK"
       docker save -o "$archive" "$image_tag"
-      run "$TRIVY_IMAGE" image --cache-dir /work/.cache/trivy --input "/work/.cache/$(basename "$archive")" \
+      run "$TRIVY_IMAGE" image --cache-dir /cache/trivy --input "/work/.cache/$(basename "$archive")" \
         --scanners vuln --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1
       rm -f "$archive"
+      docker image rm "$image_tag" >/dev/null 2>&1 || true
       trap - EXIT INT TERM
       ;;
     dast-full) sh scripts/ci/dast-full.sh ;;
@@ -124,15 +147,14 @@ check() {
     test) check test-back; check test-front ;;
     # Disposable MongoDB + Mailpit in a Compose project per worktree (never touches dev or production).
     test-back)
-      project="testflow-teste-$WORKTREE"
-      compose="docker compose --env-file /dev/null -p $project -f docker-compose.yml -f docker-compose.teste.yml"
-      trap '$compose down --remove-orphans' EXIT
+      compose="docker compose --env-file /dev/null -p $TEST_PROJECT -f docker-compose.yml -f docker-compose.teste.yml"
+      trap '$compose down -v --rmi local --remove-orphans' EXIT
       trap 'exit 130' INT
       trap 'exit 143' TERM
-      $compose down --remove-orphans
+      $compose down -v --rmi local --remove-orphans
       $compose up -d --wait mongodb-service mailpit
-      run --network "${project}_default" -w "/work/$BACK" "$NODE_IMAGE" sh -c 'npm ci --engine-strict && npm test'
-      $compose down --remove-orphans
+      run --network "${TEST_PROJECT}_default" -w "/work/$BACK" "$NODE_IMAGE" sh -c 'npm ci --engine-strict && npm test'
+      $compose down -v --rmi local --remove-orphans
       trap - EXIT INT TERM
       ;;
     test-front) node "$FRONT" 'npm ci --engine-strict && npm test' ;;
@@ -152,21 +174,20 @@ check() {
       rules=""
       for rule in $SEMGREP_RULES; do rules="$rules --config $rule"; done
       # shellcheck disable=SC2086 # rules is a flag list
-      run -v "$PWD":/src -w /src "$SEMGREP_IMAGE" semgrep scan --metrics=off --error --jobs 1 \
-        --sarif --output "$REPORTS/semgrep.sarif" $rules
+      run -e HOME=/cache/semgrep -e XDG_CACHE_HOME=/cache/semgrep -v "$PWD":/src -w /src "$SEMGREP_IMAGE" \
+        semgrep scan --metrics=off --error --jobs 1 --sarif --output "$REPORTS/semgrep.sarif" $rules
       ;;
     # Vulnerable dependencies from every lockfile; fails on high or critical. An accepted CVE goes in
     # .trivyignore with the reason and an expiry date; the gate itself is never lowered.
     sca)
-      mkdir -p "$REPORTS" .cache/trivy
-      run "$TRIVY_IMAGE" fs --quiet --cache-dir /work/.cache/trivy --scanners vuln \
+      mkdir -p "$REPORTS"
+      run "$TRIVY_IMAGE" fs --quiet --cache-dir /cache/trivy --scanners vuln \
         --severity HIGH,CRITICAL --exit-code 1 --skip-dirs '**/node_modules' .
       for dir in "$BACK" "$FRONT" "$E2E"; do node "$dir" 'npm audit --audit-level=high'; done
       ;;
     # Hadolint, Actionlint, Compose rendering and Trivy config scan; every check runs so one report
     # shows all findings.
     iac)
-      mkdir -p .cache/trivy
       failed=0
       # Include new files before staging, respect gitignore and preserve spaces in paths.
       dockerfiles=$(git ls-files --cached --others --exclude-standard --deduplicate -- '*Dockerfile*')
@@ -182,7 +203,7 @@ EOF
       docker compose --env-file /dev/null -f docker-compose.yml config -q || failed=1
       docker compose --env-file /dev/null -f docker-compose.yml -f docker-compose.dev.yml config -q || failed=1
       docker compose --env-file /dev/null -f docker-compose.yml -f docker-compose.teste.yml config -q || failed=1
-      run "$TRIVY_IMAGE" config --quiet --cache-dir /work/.cache/trivy --exit-code 1 \
+      run "$TRIVY_IMAGE" config --quiet --cache-dir /cache/trivy --exit-code 1 \
         --severity HIGH,CRITICAL --skip-dirs '**/node_modules' . || failed=1
       [ "$failed" -eq 0 ]
       ;;

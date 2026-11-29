@@ -3,13 +3,10 @@
 # Never starts the application or mounts persistent data.
 set -eu
 cd "$(dirname "$0")/../.."
-mkdir -p .cache
-tmp=$(mktemp -d "$PWD/.cache/testflow-mongo-startup-XXXXXX")
-project="testflow-mongo-startup-$(basename "$tmp" | tr 'A-Z' 'a-z')"
+project="testflow-teste-$(basename "$PWD" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n_-' '-')"
 compose() { docker compose --env-file /dev/null -p "$project" -f docker-compose.yml -f docker-compose.teste.yml "$@"; }
 cleanup() {
-  compose down --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "$tmp"
+  compose down -v --rmi local --remove-orphans >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -22,8 +19,9 @@ start_mongo() {
   fi
 }
 mongo_eval() { compose exec -T mongodb-service mongosh --quiet --eval "$1"; }
-stop_mongo() { compose down --remove-orphans >/dev/null 2>&1; }
+stop_mongo() { compose down -v --rmi local --remove-orphans >/dev/null 2>&1; }
 no_users='if (db.getSiblingDB("testflow-db").users.countDocuments({}) !== 0) quit(1)'
+stop_mongo
 
 # Without the hash variable the seed creates no account and says the variable is missing.
 unset TESTFLOW_ADMIN_PASSWORD_HASH

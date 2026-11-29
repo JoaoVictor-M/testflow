@@ -12,7 +12,7 @@ pass() { echo "ok   - $label"; }
 miss() { echo "FAIL - $label"; fails=$((fails + 1)); }
 run_check() {
   : >"$log"
-  (cd "${CHECK_DIR:-$repo}" && PATH="$tmp/bin:$PATH" FAKE_DOCKER_LOG="$log" FAKE_DOCKER_FAIL="${FAIL_ON:-@never@}" \
+  (cd "${CHECK_DIR:-$repo}" && HOME="${TEST_HOME:-$tmp/home}" PATH="$tmp/bin:$PATH" FAKE_DOCKER_LOG="$log" FAKE_DOCKER_FAIL="${FAIL_ON:-@never@}" \
     FAKE_DOCKER_SIGNAL_ON="${SIGNAL_ON:-@never@}" FAKE_DOCKER_SIGNAL="${SIGNAL:-TERM}" \
     sh scripts/check.sh "$@") >/dev/null 2>&1
 }
@@ -36,7 +36,6 @@ printf 'argument=%s\n' "$@" >>"$FAKE_DOCKER_LOG"
 case "$*" in *"$FAKE_DOCKER_FAIL"*) exit 1 ;; esac
 case "$*" in *"$FAKE_DOCKER_SIGNAL_ON"*) kill -"$FAKE_DOCKER_SIGNAL" "$PPID"; sleep 1 ;; esac
 case "$*" in
-  'build --quiet --target '*) printf 'img-%s-%s\n' "$4" "$5" ;;
   *'node -p process.versions.node'*)
     if [ -n "${FAKE_NODE_MISMATCH:-}" ] && [ "$3" = "$FAKE_NODE_MISMATCH" ]; then echo '22.23.5'; else echo '20.20.2'; fi ;;
   *'npm --version'*)
@@ -56,30 +55,43 @@ printf 'FROM scratch\n' >"$repo/testflow-app/Dockerfile"
 git init -q -b main "$repo"
 git -C "$repo" add .
 
-runs lint 'npm ci --engine-strict' 'npm run lint' '-w /work/testflow-app' '-w /work/testflow-frontend'
+runs lint 'npm ci --engine-strict' 'npm run lint' '-w /work/testflow-app' '-w /work/testflow-frontend' \
+  "--mount type=bind,source=$tmp/home/.cache/tf-scanners,target=/cache" '-e npm_config_cache=/cache/npm'
 runs build-inputs 'TESTFLOW_NODE_IMAGE=node:' 'scripts/ci/build-inputs.cjs' \
-  'build --quiet --target base testflow-app' 'build --quiet --target prod testflow-app' 'build --quiet --target base testflow-frontend'
+  'build --quiet --target base -t testflow-teste-repo:testflow-app-base testflow-app' \
+  'build --quiet --target prod -t testflow-teste-repo:testflow-app-prod testflow-app' \
+  'build --quiet --target base -t testflow-teste-repo:testflow-frontend-base testflow-frontend' \
+  'image rm testflow-teste-repo:testflow-app-base' \
+  'image rm testflow-teste-repo:testflow-app-prod' \
+  'image rm testflow-teste-repo:testflow-frontend-base'
 fails_when build-inputs 'scripts/ci/build-inputs.cjs'
-label="build-inputs fails when a Dockerfile Node version diverges from the CI image"
-if FAKE_NODE_MISMATCH=img-prod-testflow-app FAIL_ON= run_check build-inputs; then miss; else pass; fi
-label="build-inputs fails when a Dockerfile npm version diverges from the CI image"
-if FAKE_NPM_MISMATCH=img-base-testflow-frontend FAIL_ON= run_check build-inputs; then miss; else pass; fi
+label="build-inputs fails when a Dockerfile Node version diverges and removes the temporary image"
+if FAKE_NODE_MISMATCH=testflow-teste-repo:testflow-app-prod FAIL_ON= run_check build-inputs; then miss
+elif grep -qF -- 'image rm testflow-teste-repo:testflow-app-prod' "$log"; then pass; else miss; fi
+label="build-inputs fails when a Dockerfile npm version diverges and removes the temporary image"
+if FAKE_NPM_MISMATCH=testflow-teste-repo:testflow-frontend-base FAIL_ON= run_check build-inputs; then miss
+elif grep -qF -- 'image rm testflow-teste-repo:testflow-frontend-base' "$log"; then pass; else miss; fi
 runs audit 'npm audit' '-w /work/testflow-app' '-w /work/testflow-frontend' '-w /work/tests/e2e'
 fails_when audit '-w /work/testflow-app'
 fails_when audit '-w /work/testflow-frontend'
 fails_when audit '-w /work/tests/e2e'
-runs image-scan 'build --target prod -t testflow-ci-backend-repo:prod' 'save -o' 'image --cache-dir' \
-  '--input /work/.cache/testflow-image.' '--severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1'
+runs image-scan 'build --target prod -t testflow-teste-repo:backend-prod' 'save -o' 'image --cache-dir /cache/trivy' \
+  '--input /work/.cache/testflow-image.' '--severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1' \
+  'image rm testflow-teste-repo:backend-prod'
 fails_when image-scan 'build --target prod'
 fails_when image-scan 'save -o'
 fails_when image-scan 'image --cache-dir'
+label="image-scan removes its temporary image even when Trivy fails"
+if FAIL_ON='image --cache-dir' run_check image-scan; then miss
+elif grep -qF -- 'image rm testflow-teste-repo:backend-prod' "$log"; then pass; else miss; fi
 fails_when lint '-w /work/testflow-app'
 fails_when lint '-w /work/testflow-frontend'
 runs build 'npm ci --engine-strict' 'npm run build' '-w /work/testflow-frontend'
 fails_when build 'npm run build'
 runs test 'compose --env-file /dev/null -p testflow-teste-repo -f docker-compose.yml -f docker-compose.teste.yml' \
   'up -d --wait mongodb-service mailpit' '--network testflow-teste-repo_default' \
-  '-w /work/testflow-app' '-w /work/testflow-frontend' 'npm ci --engine-strict' 'npm test' ' down'
+  '-w /work/testflow-app' '-w /work/testflow-frontend' 'npm ci --engine-strict' 'npm test' \
+  'down -v --rmi local --remove-orphans'
 fails_when test 'up -d --wait'
 fails_when test '-w /work/testflow-app'
 fails_when test '-w /work/testflow-frontend'
@@ -87,7 +99,7 @@ fails_when test '-w /work/testflow-frontend'
 tears_down() {
   label="test removes the database when $1"
   if FAIL_ON=$2 run_check test; then miss
-  elif grep -qF -- 'compose --env-file /dev/null -p testflow-teste-repo -f docker-compose.yml -f docker-compose.teste.yml down' "$log"; then pass
+  elif grep -qF -- 'compose --env-file /dev/null -p testflow-teste-repo -f docker-compose.yml -f docker-compose.teste.yml down -v --rmi local --remove-orphans' "$log"; then pass
   else miss; fi
 }
 tears_down 'the back tests fail' '-w /work/testflow-app'
@@ -96,7 +108,7 @@ tears_down 'the database does not start' 'up -d --wait'
 interrupted() {
   label="test removes the database when $1 interrupts it"
   if SIGNAL=$1 SIGNAL_ON='-w /work/testflow-app' run_check test; then miss
-  elif grep -qF -- 'compose --env-file /dev/null -p testflow-teste-repo -f docker-compose.yml -f docker-compose.teste.yml down' "$log" \
+  elif grep -qF -- 'compose --env-file /dev/null -p testflow-teste-repo -f docker-compose.yml -f docker-compose.teste.yml down -v --rmi local --remove-orphans' "$log" \
     && ! grep -qF -- '-w /work/testflow-frontend' "$log"; then pass
   else miss; fi
 }
@@ -116,7 +128,7 @@ if grep -qE 'compose --env-file /dev/null -p testflow-teste-dev ' "$log" && ! gr
 
 label="test starts from a clean state: the first Compose call removes leftovers of an earlier run"
 FAIL_ON= run_check test
-if grep -m1 'compose ' "$log" | grep -q ' down --remove-orphans'; then pass; else miss; fi
+if grep -m1 'compose ' "$log" | grep -q ' down -v --rmi local --remove-orphans'; then pass; else miss; fi
 
 runs test-repository 'node:20.20.2@sha256:' 'node --test scripts/test/*.test.cjs'
 fails_when test-repository 'node --test'
@@ -125,15 +137,27 @@ fails_when secrets gitleaks
 runs secrets-staged 'gitleaks' '--staged'
 fails_when secrets-staged gitleaks
 runs sast 'semgrep scan' '--error' '--jobs 1' '--config p/owasp-top-ten' '--config p/nodejs' '--config p/javascript' \
-  '--config p/react' '--config p/secrets'
+  '--config p/react' '--config p/secrets' '-e HOME=/cache/semgrep' '-e XDG_CACHE_HOME=/cache/semgrep'
 fails_when sast 'semgrep scan'
-runs sca 'trivy' 'fs' '-w /work/testflow-app' '-w /work/testflow-frontend' '-w /work/tests/e2e' 'npm audit --audit-level=high'
+runs sca 'trivy' 'fs' '--cache-dir /cache/trivy' '-w /work/testflow-app' '-w /work/testflow-frontend' '-w /work/tests/e2e' 'npm audit --audit-level=high'
 fails_when sca 'trivy'
 fails_when sca '-w /work/testflow-app'
 fails_when sca '-w /work/testflow-frontend'
 fails_when sca '-w /work/tests/e2e'
 runs iac 'hadolint' 'testflow-app/Dockerfile' 'actionlint' 'docker-compose.yml config -q' \
-  'docker-compose.dev.yml config -q' 'docker-compose.teste.yml config -q' 'config --quiet'
+  'docker-compose.dev.yml config -q' 'docker-compose.teste.yml config -q' 'config --quiet --cache-dir /cache/trivy'
+
+label="scanners reuse the shared cache outside the worktree without creating .cache/trivy or .cache/npm in the repo"
+rm -rf "$repo/.cache"
+if FAIL_ON= run_check sca && FAIL_ON= run_check iac && FAIL_ON= run_check sast \
+  && [ ! -e "$repo/.cache/trivy" ] && [ ! -e "$repo/.cache/npm" ]; then pass; else miss; fi
+
+label="an unwritable scanner cache stops with a clear message before calling docker"
+mkdir -p "$tmp/ro-home/.cache/tf-scanners"
+chmod 500 "$tmp/ro-home/.cache/tf-scanners"
+if TEST_HOME="$tmp/ro-home" FAIL_ON= run_check lint; then miss
+elif [ ! -s "$log" ]; then pass; else miss; fi
+chmod 700 "$tmp/ro-home/.cache/tf-scanners"
 fails_when iac 'hadolint'
 fails_when iac 'actionlint'
 fails_when iac 'docker-compose.teste.yml config -q'
@@ -207,7 +231,7 @@ git -C "$repo" worktree add -q "$tmp/tree" -b feat/x
 common=$(cd "$repo" && git rev-parse --path-format=absolute --git-common-dir)
 label="secrets inside a worktree mounts the shared git directory"
 : >"$log"
-(cd "$tmp/tree" && PATH="$tmp/bin:$PATH" FAKE_DOCKER_LOG="$log" FAKE_DOCKER_FAIL=@never@ sh scripts/check.sh secrets) >/dev/null 2>&1
+(cd "$tmp/tree" && HOME="$tmp/home" PATH="$tmp/bin:$PATH" FAKE_DOCKER_LOG="$log" FAKE_DOCKER_FAIL=@never@ sh scripts/check.sh secrets) >/dev/null 2>&1
 if grep -qF -- "-v $common:$common" "$log"; then pass; else miss; fi
 
 [ "$fails" -eq 0 ] && echo "check: all passed" || { echo "check: $fails failed" >&2; exit 1; }

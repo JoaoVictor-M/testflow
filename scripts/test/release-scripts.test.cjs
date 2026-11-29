@@ -20,7 +20,7 @@ function fixture(t) {
     const install = (name, script) => fs.writeFileSync(path.join(directory, 'bin', name), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
     const run = (script, env = {}) => spawnSync('sh', ['-eu', '-c', script], {
         cwd: directory, encoding: 'utf8',
-        env: { ...process.env, PATH: `${directory}/bin:${process.env.PATH}`, GITHUB_REPOSITORY: 'example/testflow', ...env },
+        env: { ...process.env, HOME: path.join(directory, 'home'), PATH: `${directory}/bin:${process.env.PATH}`, GITHUB_REPOSITORY: 'example/testflow', ...env },
     });
     return { directory, install, run };
 }
@@ -116,12 +116,23 @@ case "$*" in *"\${FAIL_ON:-@never@}"*) exit 1 ;; esac`);
     assert.equal(result.status, 0, result.stderr);
     const calls = fs.readFileSync(path.join(f.directory, 'calls'), 'utf8');
     assert.match(calls, /^load -i prod-images.tar/m);
+    assert.ok(calls.includes(`--mount type=bind,source=${path.join(f.directory, 'home/.cache/tf-scanners/trivy')},target=/cache`));
     for (const name of ['backend', 'frontend', 'nginx']) assert.ok(calls.includes(`/reports/testflow-${name}.spdx.json`));
     assert.equal((calls.match(/--severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1/g) ?? []).length, 3);
     assert.doesNotMatch(calls, /docker.sock|ignore-unfixed/);
     for (const failure of ['load', 'save', '--exit-code', '--format spdx-json']) {
         assert.equal(f.run('sh scripts/ci/scan-prod.sh', { TRIVY_IMAGE: 'trivy-fixture', FAIL_ON: failure }).status, 1);
-        assert.deepEqual(fs.readdirSync(path.join(f.directory, '.cache')), ['trivy']);
+        assert.deepEqual(fs.readdirSync(path.join(f.directory, '.cache')), []);
+    }
+    const roHome = path.join(f.directory, 'ro-home');
+    fs.mkdirSync(path.join(roHome, '.cache/tf-scanners'), { recursive: true });
+    fs.chmodSync(path.join(roHome, '.cache/tf-scanners'), 0o500);
+    try {
+        fs.writeFileSync(path.join(f.directory, 'calls'), '');
+        assert.equal(f.run('sh scripts/ci/scan-prod.sh', { TRIVY_IMAGE: 'trivy-fixture', HOME: roHome }).status, 1);
+        assert.equal(fs.readFileSync(path.join(f.directory, 'calls'), 'utf8'), '');
+    } finally {
+        fs.chmodSync(path.join(roHome, '.cache/tf-scanners'), 0o700);
     }
 });
 
