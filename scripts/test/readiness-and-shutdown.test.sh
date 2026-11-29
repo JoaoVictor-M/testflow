@@ -78,7 +78,7 @@ compose up -d --no-deps backend-service >/dev/null
 backend_cid=$(compose ps -q backend-service)
 backend_restarts_before=$(docker inspect --format '{{.RestartCount}}' "$backend_cid")
 
-docker run --rm --network "${project}_default" "$node_image" node - <<'NODE'
+docker run --rm -i --network "${project}_default" "$node_image" node - <<'NODE'
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 (async () => {
@@ -96,14 +96,14 @@ const { setTimeout: delay } = require('node:timers/promises');
     assert.deepEqual(await ready.json(), { status: 'unavailable' });
     const missing = await fetch('http://backend-service:3000/api/does-not-exist');
     assert.equal(missing.status, 404, '404 must remain distinct from readiness');
-})();
+})().catch((err) => { console.error(err); process.exit(1); });
 NODE
 
 health_without_db=$(docker inspect --format '{{.State.Health.Status}}' "$backend_cid")
 [ "$health_without_db" != "healthy" ] || { echo 'backend became healthy without MongoDB' >&2; exit 1; }
 
 compose up -d --wait --wait-timeout 90 mongodb-service >/dev/null
-docker run --rm --network "${project}_default" "$node_image" node - <<'NODE'
+docker run --rm -i --network "${project}_default" "$node_image" node - <<'NODE'
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 (async () => {
@@ -116,7 +116,7 @@ const { setTimeout: delay } = require('node:timers/promises');
         await delay(500);
     }
     assert.equal(readyOk, true, '/ready must flip to 200 automatically after MongoDB appears');
-})();
+})().catch((err) => { console.error(err); process.exit(1); });
 NODE
 
 backend_restarts_after=$(docker inspect --format '{{.RestartCount}}' "$backend_cid")
@@ -145,7 +145,7 @@ new_backend_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.
 [ "$old_backend_ip" != "$new_backend_ip" ] \
   || { echo "expected backend IP change, still $old_backend_ip" >&2; exit 1; }
 
-docker run --rm --network "${project}_default" -e NODE_EXTRA_CA_CERTS=/fixtures/tls/testflow.crt \
+docker run --rm -i --network "${project}_default" -e NODE_EXTRA_CA_CERTS=/fixtures/tls/testflow.crt \
   -v "$tmp:/fixtures:ro" "$node_image" node - <<'NODE'
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -159,7 +159,7 @@ const { setTimeout: delay } = require('node:timers/promises');
         await delay(500);
     }
     assert.equal(recovered, true, 'Nginx must re-resolve backend-service after IP change without restart');
-})();
+})().catch((err) => { console.error(err); process.exit(1); });
 NODE
 
 nginx_cid_after=$(compose ps -q nginx-service)
@@ -286,8 +286,10 @@ echo "ok - controlled load passed: $load_summary (backend mem: $backend_mem)"
 upload_token=$(printf '%s' "$load_output" | docker run --rm -i "$node_image" node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(d.token)')
 upload_demanda=$(printf '%s' "$load_output" | docker run --rm -i "$node_image" node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(d.demandaId)')
 
-docker run --rm --network "${project}_default" -e UPLOAD_TOKEN="$upload_token" -e UPLOAD_DEMANDA="$upload_demanda" \
+docker run --rm -i --user "$(id -u):$(id -g)" --network "${project}_default" \
+  -v "$tmp:/fixtures" -e UPLOAD_TOKEN="$upload_token" -e UPLOAD_DEMANDA="$upload_demanda" \
   "$node_image" node - <<'NODE' >"$tmp/upload.result" 2>"$tmp/upload.err" &
+const fs = require('node:fs');
 const http = require('node:http');
 const boundary = '----TestFlowDrainBoundary';
 const header = Buffer.from(
@@ -297,7 +299,7 @@ const header = Buffer.from(
 );
 const chunk = Buffer.alloc(64 * 1024, 'A');
 const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
-const totalChunks = 8;
+const totalChunks = 10;
 const contentLength = header.length + (chunk.length * totalChunks) + footer.length;
 
 const req = http.request({
@@ -320,22 +322,59 @@ const req = http.request({
 });
 req.on('error', (err) => { console.error(err); process.exit(1); });
 
-req.write(header);
 let sent = 0;
-const timer = setInterval(() => {
-    if (sent < totalChunks) {
-        req.write(chunk);
-        sent += 1;
+let startedMarked = false;
+const startStreaming = () => {
+    req.flushHeaders();
+    req.write(header);
+    req.write(chunk);
+    sent = 1;
+    const timer = setInterval(() => {
+        if (sent < totalChunks) {
+            req.write(chunk, () => {
+                if (!startedMarked) {
+                    startedMarked = true;
+                    fs.writeFileSync('/fixtures/upload.started', '1');
+                }
+            });
+            sent += 1;
+        } else {
+            clearInterval(timer);
+            req.end(footer);
+        }
+    }, 150);
+};
+
+req.on('socket', (socket) => {
+    if (socket.connecting) {
+        socket.once('connect', startStreaming);
     } else {
-        clearInterval(timer);
-        req.end(footer);
+        startStreaming();
     }
-}, 120);
+});
 NODE
 upload_pid=$!
 
-# Let the first upload chunks arrive, then send SIGTERM to backend primary.
-sleep 0.35
+# Wait until the upload container has connected and streamed initial chunks before sending SIGTERM.
+upload_started=0
+attempts=0
+while [ "$attempts" -lt 150 ]; do
+  if [ -f "$tmp/upload.started" ]; then
+    upload_started=1
+    break
+  fi
+  if ! kill -0 "$upload_pid" 2>/dev/null; then
+    break
+  fi
+  attempts=$((attempts + 1))
+  sleep 0.1
+done
+if [ "$upload_started" -ne 1 ]; then
+  cat "$tmp/upload.err" "$tmp/upload.result" >&2 || true
+  echo 'in-flight upload did not start before SIGTERM' >&2
+  exit 1
+fi
+
 docker kill -s SIGTERM "$new_backend_cid" >/dev/null
 
 if ! wait "$upload_pid"; then
@@ -343,6 +382,9 @@ if ! wait "$upload_pid"; then
   echo 'in-flight upload failed during SIGTERM drain' >&2
   exit 1
 fi
+upload_status=$(docker run --rm -i "$node_image" node -e 'const raw=require("fs").readFileSync(0,"utf8").trim();const d=JSON.parse(raw);console.log(d.status)' <"$tmp/upload.result")
+[ "$upload_status" = "201" ] \
+  || { cat "$tmp/upload.err" "$tmp/upload.result" >&2 || true; echo "expected upload status 201, got ${upload_status:-empty}" >&2; exit 1; }
 
 exit_code=$(docker wait "$new_backend_cid")
 [ "$exit_code" -eq 0 ] || { echo "backend exited with code $exit_code instead of 0 on SIGTERM" >&2; exit 1; }
