@@ -12,6 +12,7 @@ const Scenario = require('../models/Scenario');
 const User = require('../models/User');
 
 describe('evidências e conclusão da demanda', () => {
+    let profiles;
     let analyst;
     let viewer;
     let project;
@@ -20,7 +21,8 @@ describe('evidências e conclusão da demanda', () => {
 
     before(async () => {
         await connectTo('testflow-test-contracts-evidence');
-        ({ analyst, viewer } = await createProfiles());
+        profiles = await createProfiles();
+        ({ analyst, viewer } = profiles);
         project = await Project.create({ title: 'Projeto de evidências' });
     });
 
@@ -185,13 +187,16 @@ describe('evidências e conclusão da demanda', () => {
             assertNoLeak(response);
         });
 
-        test('quem tem acesso recebe o arquivo sem permissão de cache compartilhado', async () => {
-            const response = await call('get', url, analyst.token);
+        for (const role of ['admin', 'analyst', 'viewer']) {
+            test(`${role} recebe o conteúdo sem permissão de cache compartilhado`, async () => {
+                const response = await call('get', url, profiles[role].token);
 
-            assert.equal(response.status, 200);
-            assert.equal(response.headers['cache-control'], 'private, no-store');
-            assert.equal(response.headers['x-content-type-options'], 'nosniff');
-        });
+                assert.equal(response.status, 200);
+                assert.equal(response.text, secret);
+                assert.equal(response.headers['cache-control'], 'private, no-store');
+                assert.equal(response.headers['x-content-type-options'], 'nosniff');
+            });
+        }
 
         test('prévia de PDF, imagem e vídeo recebe os bytes do arquivo com a sessão', async () => {
             const previews = [['a.pdf', 'application/pdf'], ['a.png', 'image/png'], ['a.mp4', 'video/mp4']];

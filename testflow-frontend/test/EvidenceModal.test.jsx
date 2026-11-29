@@ -4,6 +4,7 @@ import toast from 'react-hot-toast/headless';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import api from '../src/api';
 import EvidenceModal from '../src/components/EvidenceModal';
+import { fakeToken } from './support/token';
 
 const demanda = { _id: 'd1', demandaId: 'PROJ-1', nome: 'Demanda sintética', evidences: [] };
 const failure = (status, data) => Object.assign(new Error('falha'), { response: { status, data } });
@@ -40,5 +41,87 @@ describe('modal de evidências: aviso de falha no upload', () => {
     test('outras categorias mostram a mensagem fixa do servidor', async () => {
         await uploadRejectedBy(failure(500, { message: 'Não foi possível armazenar o arquivo.', category: 'file' }));
         expect(toastError).toHaveBeenCalledWith('Não foi possível armazenar o arquivo.');
+    });
+});
+
+describe('modal de evidências: leitura do arquivo com a sessão', () => {
+    const token = fakeToken({ userId: 'u1', role: 'viewer' });
+    const evidences = [
+        { _id: 'e1', originalName: 'laudo.pdf', mimetype: 'application/pdf', size: 10 },
+        { _id: 'e2', originalName: 'tela.png', mimetype: 'image/png', size: 10 },
+        { _id: 'e3', originalName: 'fluxo.mp4', mimetype: 'video/mp4', size: 10 },
+    ];
+    const originalAdapter = api.defaults.adapter;
+    let requests;
+
+    beforeEach(() => {
+        localStorage.setItem('token', token);
+        requests = [];
+        // Troca só o transporte, para o pedido passar pelos interceptors da aplicação.
+        api.defaults.adapter = async (config) => {
+            requests.push(config);
+            return { data: new Blob(['bytes sinteticos']), status: 200, statusText: 'OK', headers: {}, config };
+        };
+        // O jsdom não implementa object URLs.
+        window.URL.createObjectURL = vi.fn(() => 'blob:evidencia');
+        window.URL.revokeObjectURL = vi.fn();
+    });
+
+    afterEach(() => {
+        api.defaults.adapter = originalAdapter;
+        delete window.URL.createObjectURL;
+        delete window.URL.revokeObjectURL;
+        vi.restoreAllMocks();
+    });
+
+    const open = () => {
+        render(<EvidenceModal isOpen onClose={vi.fn()} demanda={{ ...demanda, evidences }} onUpdate={vi.fn()} />);
+        return userEvent.setup();
+    };
+
+    const textOf = (blob) => new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.readAsText(blob);
+    });
+
+    async function expectAuthorizedBlob(evidenceId) {
+        expect(requests).toHaveLength(1);
+        expect(requests[0].url).toBe(`/demandas/d1/evidence/${evidenceId}/file`);
+        expect(requests[0].responseType).toBe('blob');
+        expect(requests[0].headers.Authorization).toBe(`Bearer ${token}`);
+        expect(await textOf(window.URL.createObjectURL.mock.calls[0][0])).toBe('bytes sinteticos');
+    }
+
+    test.each([
+        ['PDF', evidences[0], () => screen.findByTitle('PDF Preview')],
+        ['imagem', evidences[1], () => screen.findByRole('img', { name: 'tela.png' })],
+        ['vídeo', evidences[2], () => waitFor(() => {
+            const source = document.querySelector('video source');
+            expect(source).not.toBeNull();
+            return source;
+        })],
+    ])('a prévia de %s pede o arquivo com o token e mostra o blob recebido', async (_, evidence, findPreview) => {
+        const user = open();
+
+        await user.click(screen.getByText(evidence.originalName));
+
+        expect(await findPreview()).toHaveAttribute('src', 'blob:evidencia');
+        await expectAuthorizedBlob(evidence._id);
+        expect(window.URL.createObjectURL.mock.calls[0][0].type).toBe(evidence.mimetype);
+    });
+
+    test('o download pede o arquivo com o token e entrega o blob com o nome original', async () => {
+        const clicked = [];
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+            clicked.push([this.getAttribute('href'), this.getAttribute('download')]);
+        });
+        const user = open();
+
+        await user.click(screen.getAllByRole('checkbox')[0]);
+        await user.click(screen.getByRole('button', { name: 'Download' }));
+
+        await waitFor(() => expect(clicked).toEqual([['blob:evidencia', 'laudo.pdf']]));
+        await expectAuthorizedBlob('e1');
     });
 });
