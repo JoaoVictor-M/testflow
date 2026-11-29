@@ -1527,7 +1527,7 @@ app.delete('/api/demandas/:id/evidence/:evidenceId', authMiddleware, roleMiddlew
 });
 
 // Serve Evidence File
-app.get('/api/demandas/:id/evidence/:evidenceId/file', async (req, res) => {
+app.get('/api/demandas/:id/evidence/:evidenceId/file', authMiddleware, roleMiddleware(['admin', 'analyst', 'viewer']), async (req, res) => {
     try {
         const { id, evidenceId } = req.params;
         if (!isValidMongoId(id) || !isValidMongoId(evidenceId)) return res.status(400).json({ message: 'ID Inválido' });
@@ -1542,12 +1542,14 @@ app.get('/api/demandas/:id/evidence/:evidenceId/file', async (req, res) => {
         const filePath = dirPath && resolveEvidenceFile(dirPath, evidence.filename);
         if (!filePath) return res.status(404).json({ message: 'Arquivo não encontrado no servidor.' });
 
-        return res.sendFile(filePath, (err) => {
+        // O arquivo depende da sessão: nenhum cache pode guardá-lo.
+        const options = { cacheControl: false, headers: { 'Cache-Control': 'private, no-store' } };
+        return res.sendFile(filePath, options, (err) => {
             if (err && !res.headersSent) res.status(404).json({ message: 'Arquivo não encontrado no servidor.' });
         });
     } catch (error) {
         logger.error('Erro ao processar a requisição', { err: error });
-        if (!res.headersSent) res.status(500).json({ message: error.message });
+        if (!res.headersSent) res.status(500).json({ message: 'Erro ao obter o arquivo.' });
     }
 });
 

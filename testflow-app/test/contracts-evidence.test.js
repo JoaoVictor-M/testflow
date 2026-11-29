@@ -2,12 +2,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { after, before, describe, test } = require('node:test');
+const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
-const { call, createEvidenceTracker, createProfiles, evidenceRoot } = require('./support/api');
+const { call, createEvidenceTracker, createProfiles, evidenceRoot, tokenFor } = require('./support/api');
 const { connectTo, dropAndDisconnect } = require('./support/database');
 const Demanda = require('../models/Demanda');
 const Project = require('../models/Project');
 const Scenario = require('../models/Scenario');
+const User = require('../models/User');
 
 describe('evidências e conclusão da demanda', () => {
     let analyst;
@@ -116,6 +118,107 @@ describe('evidências e conclusão da demanda', () => {
             const noDemanda = await call('get', `/api/demandas/${missing}/evidence/${missing}/file`, viewer.token);
 
             assert.deepEqual([malformed.status, noEvidence.status, noDemanda.status], [400, 404, 404]);
+        });
+    });
+
+    describe('acesso ao arquivo', () => {
+        const secret = 'conteudo restrito';
+        let demanda;
+        let url;
+
+        before(async () => {
+            demanda = await newDemanda();
+            const { body } = await upload(demanda._id, { content: secret });
+            url = `/api/demandas/${demanda._id}/evidence/${body.evidences[0]._id}/file`;
+        });
+
+        const assertNoLeak = (response) => {
+            const payload = `${response.text ?? ''}${JSON.stringify(response.body)}`;
+            assert.ok(!payload.includes(secret), 'entregou o conteúdo do arquivo');
+            assert.ok(!payload.includes(evidenceRoot), 'expôs o caminho físico');
+        };
+
+        test('sem token, com token inválido ou expirado responde 401 sem entregar o arquivo', async () => {
+            const expired = jwt.sign(
+                { userId: viewer.user._id, sessionVersion: 0, exp: Math.floor(Date.now() / 1000) - 60 },
+                process.env.JWT_SECRET
+            );
+
+            for (const token of [undefined, 'token-invalido', expired]) {
+                const response = await call('get', url, token);
+
+                assert.equal(response.status, 401);
+                assertNoLeak(response);
+            }
+        });
+
+        test('sem token não revela se a demanda ou a evidência existem', async () => {
+            const missing = new mongoose.Types.ObjectId();
+
+            const response = await call('get', `/api/demandas/${missing}/evidence/${missing}/file`);
+
+            assert.equal(response.status, 401);
+        });
+
+        test('sessão revogada ou papel não previsto não recebe o arquivo', async () => {
+            const [revoked, unknownRole] = await Promise.all(['revoked', 'unknown'].map((name) => User.create({
+                name, username: `file.${name}`, email: `file.${name}@example.test`,
+                password: 'Senha-sintetica-1', role: 'viewer'
+            })));
+            await User.collection.updateOne({ _id: revoked._id }, { $set: { sessionVersion: 1 } });
+            await User.collection.updateOne({ _id: unknownRole._id }, { $set: { role: 'outro' } });
+
+            const afterRevocation = await call('get', url, tokenFor(revoked));
+            const forbidden = await call('get', url, tokenFor(unknownRole));
+
+            assert.deepEqual([afterRevocation.status, forbidden.status], [401, 403]);
+            assertNoLeak(afterRevocation);
+            assertNoLeak(forbidden);
+        });
+
+        test('evidência pedida por outra demanda responde 404 sem entregar o arquivo', async () => {
+            const other = await newDemanda();
+
+            const response = await call('get', url.replace(String(demanda._id), String(other._id)), viewer.token);
+
+            assert.equal(response.status, 404);
+            assertNoLeak(response);
+        });
+
+        test('quem tem acesso recebe o arquivo sem permissão de cache compartilhado', async () => {
+            const response = await call('get', url, analyst.token);
+
+            assert.equal(response.status, 200);
+            assert.equal(response.headers['cache-control'], 'private, no-store');
+            assert.equal(response.headers['x-content-type-options'], 'nosniff');
+        });
+
+        test('prévia de PDF, imagem e vídeo recebe os bytes do arquivo com a sessão', async () => {
+            const previews = [['a.pdf', 'application/pdf'], ['a.png', 'image/png'], ['a.mp4', 'video/mp4']];
+            for (const [name, type] of previews) {
+                const target = await newDemanda();
+                const { body } = await upload(target._id, { name, type, content: 'bytes sinteticos' });
+
+                const response = await call('get', `/api/demandas/${target._id}/evidence/${body.evidences[0]._id}/file`, viewer.token)
+                    .buffer(true)
+                    .parse((res, done) => {
+                        const chunks = [];
+                        res.on('data', (chunk) => chunks.push(chunk));
+                        res.on('end', () => done(null, Buffer.concat(chunks)));
+                    });
+
+                assert.equal(response.status, 200);
+                assert.equal(response.body.toString(), 'bytes sinteticos');
+            }
+        });
+
+        test('falha interna não devolve detalhes ao cliente', async (t) => {
+            t.mock.method(Demanda, 'findById', async () => { throw new Error(`falha em ${evidenceRoot}`); });
+
+            const response = await call('get', url, viewer.token);
+
+            assert.equal(response.status, 500);
+            assertNoLeak(response);
         });
     });
 
