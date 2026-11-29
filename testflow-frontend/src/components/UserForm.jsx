@@ -1,4 +1,4 @@
-import { useState, useEffect, useContext } from 'react';
+import { useState, useEffect, useContext, useId, useRef } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import api from '../api';
 import toast from 'react-hot-toast/headless';
@@ -13,6 +13,11 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
         role: 'viewer'
     });
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const nameRef = useRef(null);
+    const nameId = useId();
+    const usernameId = useId();
+    const emailId = useId();
+    const roleId = useId();
 
     useEffect(() => {
         if (isModalOpen) {
@@ -131,6 +136,7 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
             console.error(error);
             const msg = error.response?.data?.message || 'Erro ao salvar usuário';
             toast.error(msg);
+            nameRef.current?.focus();
         } finally {
             setIsSubmitting(false);
         }
@@ -139,8 +145,10 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
     return (
         <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Nome</label>
+                <label htmlFor={nameId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Nome</label>
                 <input
+                    id={nameId}
+                    ref={nameRef}
                     type="text"
                     value={formData.name}
                     onChange={handleNameChange}
@@ -152,7 +160,7 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
 
             <div>
                 <div className="flex items-center gap-1 mb-1">
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Usuário</label>
+                    <label htmlFor={usernameId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Usuário</label>
                     {!userToEdit && (
                         <div className="group relative flex items-center cursor-help">
                             <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-gray-400 hover:text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -165,6 +173,7 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
                     )}
                 </div>
                 <input
+                    id={usernameId}
                     type="text"
                     value={formData.username}
                     readOnly
@@ -173,8 +182,9 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
             </div>
 
             <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Email</label>
+                <label htmlFor={emailId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Email</label>
                 <input
+                    id={emailId}
                     type="email"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -184,8 +194,9 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
             </div>
 
             <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Perfil</label>
+                <label htmlFor={roleId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Perfil</label>
                 <select
+                    id={roleId}
                     value={formData.role}
                     onChange={(e) => setFormData({ ...formData, role: e.target.value })}
                     className="mt-1 w-full input-style"
@@ -209,6 +220,7 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
                 <button
                     type="submit"
                     disabled={isSubmitting}
+                    aria-busy={isSubmitting}
                     className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
                 >
                     {isSubmitting ? 'Salvando...' : 'Salvar'}
