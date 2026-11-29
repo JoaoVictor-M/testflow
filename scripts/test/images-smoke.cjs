@@ -26,8 +26,43 @@ async function main() {
     assert.equal(ready, true, 'HTTPS proxy must reach the authenticated backend');
     const page = await fetch(`${base}/testflow/`);
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /<html/);
-    assert.match(page.headers.get('strict-transport-security'), /max-age=/);
+    const html = await page.text();
+    assert.match(html, /<html/);
+    assert.match(page.headers.get('strict-transport-security') || '', /max-age=/);
+    assert.equal(page.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.equal(page.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(page.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.match(page.headers.get('permissions-policy') || '', /geolocation=\(\)/);
+    assert.match(page.headers.get('content-security-policy') || '', /default-src 'none'/);
+    assert.match(page.headers.get('cache-control') || '', /no-cache/);
+
+    // Existing hashed asset keeps immutable cache; missing assets return 404 non-HTML.
+    const assetMatch = html.match(/\/testflow\/assets\/[^"']+\.(?:js|css)/);
+    assert.ok(assetMatch, 'built HTML must reference a hashed asset under /testflow/assets/');
+    const existingAsset = await fetch(`${base}${assetMatch[0]}`);
+    assert.equal(existingAsset.status, 200);
+    assert.match(existingAsset.headers.get('cache-control') || '', /immutable/);
+    assert.equal((existingAsset.headers.get('content-type') || '').includes('text/html'), false);
+
+    for (const missingPath of ['/testflow/assets/missing-chunk.js', '/testflow/missing-style.css']) {
+        const missing = await fetch(`${base}${missingPath}`);
+        assert.equal(missing.status, 404, `${missingPath} must return 404`);
+        assert.equal((missing.headers.get('content-type') || '').includes('text/html'), false, `${missingPath} must not return HTML`);
+        assert.equal((await missing.text()).includes('<html'), false);
+    }
+
+    // Approved SPA deep link serves HTML with no-cache.
+    const deepLink = await fetch(`${base}/testflow/reset-password/0123456789abcdef0123456789abcdef01234567`);
+    assert.equal(deepLink.status, 200);
+    assert.match(deepLink.headers.get('content-type') || '', /text\/html/);
+    assert.match(await deepLink.text(), /<html/);
+
+    // API responses through nginx must not duplicate CSP headers.
+    const versionResp = await fetch(`${base}/api/system/version`);
+    assert.equal(versionResp.status, 200);
+    assert.equal(versionResp.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(versionResp.headers.getSetCookie ? versionResp.headers.get('content-security-policy').split("default-src 'none'").length - 1 : 1, 1);
+
     for (const route of ['/', '/testflow']) {
         const navigation = await fetch(`${base}${route}`, { redirect: 'manual' });
         assert.equal(navigation.status, 301);

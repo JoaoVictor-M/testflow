@@ -5,6 +5,9 @@ services:
   mongodb-service:
     image: mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
     restart: always
+    stop_grace_period: 30s
+    mem_limit: 1g
+    pids_limit: 256
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 10s
@@ -40,6 +43,9 @@ services:
   backend-service:
     build: ./testflow-app
     restart: always
+    stop_grace_period: 15s
+    mem_limit: 512m
+    pids_limit: 128
     read_only: true
     cap_drop: [ALL]
     security_opt:
@@ -48,9 +54,17 @@ services:
       - /tmp:uid=1000,gid=1000,mode=0700
     environment:
       - PORT=3000
+      - WEB_CONCURRENCY=${WEB_CONCURRENCY:-2}
       - MONGO_URI=${MONGO_URI:-mongodb://mongodb-service:27017/testflow-db}
       - MONGO_ALLOWED_HOSTS=${MONGO_ALLOWED_HOSTS:-mongodb-service}
       - MONGO_AUTH_POLICY=${MONGO_AUTH_POLICY:-}
+      - MONGO_MAX_POOL_SIZE=${MONGO_MAX_POOL_SIZE:-10}
+      - MONGO_SERVER_SELECTION_TIMEOUT_MS=${MONGO_SERVER_SELECTION_TIMEOUT_MS:-5000}
+      - MONGO_SOCKET_TIMEOUT_MS=${MONGO_SOCKET_TIMEOUT_MS:-30000}
+      - MONGO_QUERY_MAX_TIME_MS=${MONGO_QUERY_MAX_TIME_MS:-10000}
+      - SHUTDOWN_TIMEOUT_MS=${SHUTDOWN_TIMEOUT_MS:-10000}
+      - API_LIST_MAX_LIMIT=${API_LIST_MAX_LIMIT:-1000}
+      - AUDIT_MAX_LIMIT=${AUDIT_MAX_LIMIT:-100}
       - FRONTEND_URL=${FRONTEND_URL:-https://localhost/testflow}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
       - JWT_SECRET=${JWT_SECRET:-}
@@ -72,11 +86,18 @@ services:
   frontend-service:
     build: ./testflow-frontend
     restart: always
+    stop_grace_period: 10s
+    mem_limit: 128m
+    pids_limit: 64
 
   nginx-service:
     build: ./nginx
     restart: always
+    stop_grace_period: 10s
+    mem_limit: 128m
+    pids_limit: 64
     environment:
+      - NGINX_TLS_MODE=${NGINX_TLS_MODE:-https}
       - NGINX_PUBLIC_ORIGIN=${NGINX_PUBLIC_ORIGIN:-}
       - FRONTEND_URL=${FRONTEND_URL:-https://localhost/testflow}
     ports:

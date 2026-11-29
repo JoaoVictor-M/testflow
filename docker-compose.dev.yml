@@ -12,6 +12,8 @@ services:
       context: ./testflow-app
       target: dev
     restart: "no"
+    mem_limit: 1g
+    pids_limit: 256
     environment:
       - FRONTEND_URL=http://localhost:5173
       - MONGO_AUTH_POLICY=${MONGO_AUTH_POLICY:-legacy-no-auth}
@@ -28,6 +30,8 @@ services:
       context: ./testflow-frontend
       target: dev
     restart: "no"
+    mem_limit: 1g
+    pids_limit: 256
     ports:
       - "127.0.0.1:5173:5173"
     volumes:
