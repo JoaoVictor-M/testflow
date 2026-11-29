@@ -1,10 +1,13 @@
-import { useState, useRef, Fragment } from 'react';
+import { useState, useRef, useContext, Fragment } from 'react';
 import { Dialog, Transition } from '@headlessui/react';
 import toast from 'react-hot-toast/headless';
 import api from '../api';
 import ConfirmationModal from './ConfirmationModal';
+import { AuthContext } from '../context/AuthContext';
 
 const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
+    const { user } = useContext(AuthContext);
+    const canEdit = user?.role === 'admin' || user?.role === 'analyst';
     const [isUploading, setIsUploading] = useState(false);
     const [selectedEvidences, setSelectedEvidences] = useState([]);
     const [previewItem, setPreviewItem] = useState(null);
@@ -320,15 +323,17 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
                                                             </div>
                                                         </div>
                                                         <div className="flex items-center gap-2 shrink-0">
-                                                            <button
-                                                                onClick={() => handleDeleteRequest(ev._id)}
-                                                                className="text-red-500 hover:text-red-700 p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors"
-                                                                title="Excluir"
-                                                            >
-                                                                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                                                                    <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
-                                                                </svg>
-                                                            </button>
+                                                            {canEdit && (
+                                                                <button
+                                                                    onClick={() => handleDeleteRequest(ev._id)}
+                                                                    className="text-red-500 hover:text-red-700 p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors"
+                                                                    title="Excluir"
+                                                                >
+                                                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                                                                        <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
+                                                                    </svg>
+                                                                </button>
+                                                            )}
                                                         </div>
                                                     </li>
                                                 ))}
@@ -396,23 +401,27 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
                                                 </button>
                                             )}
 
-                                            <input
-                                                type="file"
-                                                multiple // [NEW] Multiple allow
-                                                ref={fileInputRef}
-                                                onChange={handleFileSelection}
-                                                className="hidden"
-                                                accept="image/*,video/*,audio/*,.pdf,.csv,.xlsx,.docx,.doc,.txt,.log"
-                                            />
+                                            {canEdit && (
+                                                <>
+                                                    <input
+                                                        type="file"
+                                                        multiple // [NEW] Multiple allow
+                                                        ref={fileInputRef}
+                                                        onChange={handleFileSelection}
+                                                        className="hidden"
+                                                        accept="image/*,video/*,audio/*,.pdf,.csv,.xlsx,.docx,.doc,.txt,.log"
+                                                    />
 
-                                            <button
-                                                onClick={() => fileInputRef.current?.click()}
-                                                className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-neutral-800 border border-gray-300 dark:border-neutral-600 hover:bg-gray-50 dark:hover:bg-neutral-700 rounded-lg shadow-sm transition-colors flex items-center gap-2"
-                                                title="Carregar Arquivos"
-                                            >
-                                                <UploadIcon />
-                                                Upload
-                                            </button>
+                                                    <button
+                                                        onClick={() => fileInputRef.current?.click()}
+                                                        className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-neutral-800 border border-gray-300 dark:border-neutral-600 hover:bg-gray-50 dark:hover:bg-neutral-700 rounded-lg shadow-sm transition-colors flex items-center gap-2"
+                                                        title="Carregar Arquivos"
+                                                    >
+                                                        <UploadIcon />
+                                                        Upload
+                                                    </button>
+                                                </>
+                                            )}
 
                                             {pendingFiles.length > 0 && (
                                                 <button
