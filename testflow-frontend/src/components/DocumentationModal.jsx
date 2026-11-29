@@ -1,3 +1,4 @@
+import { Dialog } from '@headlessui/react';
 import { useState } from 'react';
 import { X, BookOpen, Layers, FileText, CheckSquare, Users, Settings, Hash, Activity } from 'lucide-react';
 import { APP_VERSION } from '../version';
@@ -399,8 +400,8 @@ const DocumentationModal = ({ isOpen, onClose }) => {
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 dark:bg-black/80 backdrop-blur-sm p-4 transition-all duration-300">
-            <div className="bg-white dark:bg-neutral-900 rounded-2xl shadow-2xl w-full max-w-5xl h-[85vh] overflow-hidden flex flex-col md:flex-row border border-gray-100 dark:border-neutral-700 animate-in fade-in zoom-in duration-200">
+        <Dialog open={isOpen} onClose={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 dark:bg-black/80 backdrop-blur-sm p-4 transition-all duration-300">
+            <Dialog.Panel className="bg-white dark:bg-neutral-900 rounded-2xl shadow-2xl w-full max-w-5xl h-[85vh] overflow-hidden flex flex-col md:flex-row border border-gray-100 dark:border-neutral-700 animate-in fade-in zoom-in duration-200">
 
                 {/* Sidebar */}
                 <div className="w-full md:w-1/4 bg-gray-50 dark:bg-neutral-950 border-b md:border-b-0 md:border-r border-gray-200 dark:border-neutral-800 p-4 overflow-y-auto md:overflow-y-auto max-h-[200px] md:max-h-full">
@@ -423,10 +424,13 @@ const DocumentationModal = ({ isOpen, onClose }) => {
                     <div className="h-16 border-b border-gray-100 dark:border-neutral-800 flex items-center justify-between px-8 bg-white dark:bg-neutral-900">
                         <div className="flex items-center gap-3 text-gray-800 dark:text-white">
                             <span className="text-blue-600 dark:text-blue-500">{DOC_CONTENT[activeTab].icon}</span>
-                            <h2 className="text-xl font-bold">{DOC_CONTENT[activeTab].title}</h2>
+                            <Dialog.Title as="h2" className="text-xl font-bold">{DOC_CONTENT[activeTab].title}</Dialog.Title>
                         </div>
                         <button
                             onClick={onClose}
+                            type="button"
+                            aria-label="Fechar"
+                            data-autofocus
                             className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-1 rounded-full hover:bg-gray-100 dark:hover:bg-neutral-800 transition-colors"
                         >
                             <X size={24} />
@@ -441,8 +445,8 @@ const DocumentationModal = ({ isOpen, onClose }) => {
                     </div>
                 </div>
 
-            </div>
-        </div>
+            </Dialog.Panel>
+        </Dialog>
     );
 };
 

@@ -340,9 +340,20 @@ function ScenariosListPage() {
                 className={`flex items-center justify-between p-4 cursor-pointer hover:bg-gray-100 dark:hover:bg-neutral-800/50 transition-colors ${getCardBgClass(scenario.status)}`}
                 onClick={() => toggleScenarioExpand(scenario._id)}
               >
-                <div className="flex items-center space-x-3 min-w-0">
+                <div className="flex flex-1 items-center space-x-3 min-w-0">
                   <span className="text-lg font-medium text-gray-500 dark:text-gray-400">{index + 1}.</span>
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 truncate">{scenario.title}</h3>
+                  <h3 className="min-w-0 flex-1 text-lg font-semibold text-gray-900 dark:text-gray-100">
+                    <button
+                      type="button"
+                      id={`scenario-toggle-${scenario._id}`}
+                      aria-expanded={isExpanded}
+                      aria-controls={`scenario-details-${scenario._id}`}
+                      onClick={(event) => { event.stopPropagation(); toggleScenarioExpand(scenario._id); }}
+                      className="w-full truncate text-left rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                    >
+                      {scenario.title}
+                    </button>
+                  </h3>
                 </div>
                 <div className="flex items-center space-x-3 flex-shrink-0">
                   {scenario.mantisLink && (
@@ -362,7 +373,7 @@ function ScenariosListPage() {
                   >
                     {scenario.status}
                   </span>
-                  <span className="text-gray-400">
+                  <span aria-hidden="true" className="text-gray-400">
                     {isExpanded ? '▲' : '▼'}
                   </span>
                 </div>
@@ -376,7 +387,7 @@ function ScenariosListPage() {
                 leaveFrom="opacity-100 translate-y-0 max-h-screen"
                 leaveTo="opacity-0 -translate-y-2 max-h-0"
               >
-                <div className="p-5 border-t border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
+                <div id={`scenario-details-${scenario._id}`} role="region" aria-labelledby={`scenario-toggle-${scenario._id}`} className="p-5 border-t border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800">
                   <p className="text-gray-700 dark:text-gray-300 mb-3">{scenario.description}</p>
                   <div className="mb-3">
                     <h4 className="font-semibold text-gray-700 dark:text-gray-200">Passos:</h4>
