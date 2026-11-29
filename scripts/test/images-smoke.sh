@@ -85,13 +85,14 @@ services:
     env_file: $tmp/backend.env
     environment: !override
       MONGO_URI: mongodb://mongodb-service:27017/testflow-images-smoke
+      MONGO_AUTH_POLICY: legacy-no-auth
       NODE_EXTRA_CA_CERTS: /fixtures/certificates/testflow.crt
       FRONTEND_URL: https://localhost/testflow
       TRUST_PROXY_HOPS: "1"
 EOF
 export COMPOSE_FILE="$COMPOSE_FILE:$tmp/secret.yml"
 docker compose build
-docker compose run --rm --no-deps --user 0:0 --entrypoint chown backend-service 0:0 /evidencias_testes
+docker run --rm -v "$tmp/evidence:/evidencias_testes" "$node_image" chown 0:0 /evidencias_testes
 # Exercise dev.sh's real --wait path without touching this checkout's .env or git config.
 mkdir -p "$tmp/dev/scripts"
 cp scripts/dev.sh "$tmp/dev/scripts/dev.sh"
@@ -102,6 +103,13 @@ for service in backend-service frontend-service nginx-service; do
   uid=$(docker compose exec -T "$service" id -u)
   [ "$uid" -ne 0 ] || { echo "$service is running as root" >&2; exit 1; }
 done
+backend_cid=$(docker compose ps -q backend-service)
+[ "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$backend_cid")" = true ] \
+  || { echo 'backend-service must run with a read-only root filesystem' >&2; exit 1; }
+docker inspect --format '{{json .HostConfig.CapDrop}}' "$backend_cid" | grep -q '"ALL"' \
+  || { echo 'backend-service must drop ALL capabilities' >&2; exit 1; }
+docker inspect --format '{{json .HostConfig.SecurityOpt}}' "$backend_cid" | grep -q 'no-new-privileges:true' \
+  || { echo 'backend-service must set no-new-privileges:true' >&2; exit 1; }
 docker compose exec -T backend-service node images-smoke.cjs fresh
 
 # Re-run the actual published Compose against existing root-owned storage.
@@ -126,7 +134,7 @@ services:
     pull_policy: never
 EOF
 export COMPOSE_FILE="$tmp/deploy/prod/docker-compose.yml:$tmp/compose.yml:$tmp/secret.yml:$tmp/pull.yml"
-docker compose run --rm --no-deps --user 0:0 --entrypoint sh backend-service -ec '
+docker run --rm -v "$tmp/evidence:/evidencias_testes" "$node_image" sh -ec '
   mkdir -p /evidencias_testes/legacy
   printf "existing evidence\n" > /evidencias_testes/legacy/keep.txt
   chmod 700 /evidencias_testes/legacy
