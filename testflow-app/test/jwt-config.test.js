@@ -262,7 +262,7 @@ describe('Emissão e verificação com configuração única de JWT', () => {
         fs.writeFileSync(path.join(tempDir, '.env'), `JWT_SECRET=${previousSecret}\n`, { mode: 0o600 });
 
         const previousToken = jwt.sign(
-            { userId: user._id, username: user.username, name: user.name, role: user.role },
+            { userId: user._id, username: user.username, name: user.name, role: user.role, sessionVersion: 0 },
             previousSecret,
             { expiresIn: '8h', algorithm: 'HS256' }
         );
@@ -287,7 +287,7 @@ describe('Emissão e verificação com configuração única de JWT', () => {
         const payload = JSON.parse(lines.at(-1));
         assert.equal(payload.loginStatus, 200);
         assert.equal(payload.protectedStatus, 200);
-        assert.equal(payload.foreignStatus, 403, 'token emitido com segredo anterior deve ser rejeitado após rotação');
+        assert.equal(payload.foreignStatus, 401, 'token emitido com segredo anterior deve ser rejeitado após rotação');
 
         const claims = jwt.verify(payload.token, rotatedSecret, { algorithms: ['HS256'] });
         assert.equal(claims.username, username);

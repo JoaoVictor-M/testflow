@@ -13,6 +13,7 @@ const mongoose = require('mongoose');
 const request = require('supertest');
 const { app } = require('../server');
 const Demanda = require('../models/Demanda');
+const User = require('../models/User');
 const { resolveEvidenceFile } = require('../utils/evidencePath');
 const { connectTo, dropAndDisconnect } = require('./support/database');
 
@@ -44,10 +45,23 @@ describe('rotas de evidência com nome de arquivo malicioso', () => {
 
     // A pasta de evidências não existe num checkout limpo: o teste a cria e só a remove se foi ele.
     const baseDirJaExistia = fs.existsSync(baseDir);
+    let analystToken;
 
-    before(() => {
+    before(async () => {
         fs.mkdirSync(baseDir, { recursive: true });
-        return connectTo('testflow-test-evidence-path');
+        await connectTo('testflow-test-evidence-path');
+        const analyst = await User.create({
+            name: 'Analista Evidencia',
+            username: 'analista.evidencia',
+            email: 'analista.evidencia@example.test',
+            password: randomBytes(16).toString('hex'),
+            role: 'analyst'
+        });
+        analystToken = jwt.sign(
+            { userId: analyst._id, role: analyst.role, sessionVersion: 0 },
+            jwtSecret,
+            { algorithm: 'HS256' }
+        );
     });
     after(async () => {
         // Só uma pasta vazia: outros arquivos de teste, em paralelo, podem estar gravando nela.
@@ -99,13 +113,12 @@ describe('rotas de evidência com nome de arquivo malicioso', () => {
         const segredo = path.join(baseDir, 'segredo-fora.txt');
         fs.writeFileSync(segredo, 'conteudo-fora');
         arquivosCriados.push(segredo);
-        const token = jwt.sign({ userId: new mongoose.Types.ObjectId(), role: 'analyst' }, jwtSecret);
 
         for (const filename of ['../segredo-fora.txt', segredo]) {
             const { demanda } = await criarDemanda(filename);
             const resposta = await request(app)
                 .delete(`/api/demandas/${demanda._id}/evidence/${demanda.evidences[0]._id}`)
-                .set('Authorization', `Bearer ${token}`);
+                .set('Authorization', `Bearer ${analystToken}`);
 
             assert.equal(resposta.status, 200, filename);
             assert.equal(fs.existsSync(segredo), true, filename);
@@ -116,10 +129,9 @@ describe('rotas de evidência com nome de arquivo malicioso', () => {
         const alvo = await criarDemanda('1700-ab12-ok.txt');
         const arquivo = path.join(alvo.pasta, '1700-ab12-ok.txt');
         fs.writeFileSync(arquivo, 'x');
-        const token = jwt.sign({ userId: new mongoose.Types.ObjectId(), role: 'analyst' }, jwtSecret);
 
         await request(app).delete(`/api/demandas/${alvo.demanda._id}/evidence/${alvo.demanda.evidences[0]._id}`)
-            .set('Authorization', `Bearer ${token}`);
+            .set('Authorization', `Bearer ${analystToken}`);
 
         assert.equal(fs.existsSync(arquivo), false);
     });

@@ -13,12 +13,13 @@ const Login = () => {
     const [showReleaseNotes, setShowReleaseNotes] = useState(false);
     const [showCreditsModal, setShowCreditsModal] = useState(false);
     const [statusMessage, setStatusMessage] = useState(() => location.state?.resetSuccessMessage || '');
-    const { login } = useContext(AuthContext);
+    const { login, sessionNotice, clearSessionNotice } = useContext(AuthContext) || {};
     const navigate = useNavigate();
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         setStatusMessage('');
+        clearSessionNotice?.();
         const success = await login(username, password);
         if (success) {
             navigate('/');
@@ -49,6 +50,15 @@ const Login = () => {
                         className="mb-4 rounded-lg border border-green-200 bg-green-50 px-3 py-2.5 text-sm text-green-800 dark:border-green-800 dark:bg-green-900/20 dark:text-green-300"
                     >
                         {statusMessage}
+                    </div>
+                )}
+
+                {sessionNotice && (
+                    <div
+                        role="alert"
+                        className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200"
+                    >
+                        {sessionNotice}
                     </div>
                 )}
 
