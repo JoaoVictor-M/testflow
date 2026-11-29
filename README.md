@@ -31,7 +31,7 @@ docker compose up -d
 
 A partir desse momento, as imagens mais recentes do Github Container Registry (`ghcr.io`) serão orquestradas para rodarem via porta `80` (HTTP web).
 
-As três imagens da aplicação executam sem root. Antes de iniciar o backend (UID/GID 1000), o
+As três imagens da aplicação executam sem root. O backend roda com sistema de arquivos raiz somente leitura, sem capabilities (`cap_drop: ALL`) e `no-new-privileges`, escrevendo apenas em `/evidencias_testes` e nos diretórios temporários/de configuração montados. Antes de iniciar o backend (UID/GID 1000), o
 Compose executa um serviço pontual que ajusta a propriedade do bind `evidencias_testes`. Ele não
 apaga arquivos nem troca volumes, funciona também em atualizações e não precisa de script externo.
 Somente esse serviço de preparação executa como root, sem rede e com acesso de escrita ao bind.
@@ -47,12 +47,22 @@ sudo chmod 640 certificados/*.crt certificados/*.key
 ```
 
 Configure `.env` a partir de `.env.example`: `FRONTEND_URL=https://testflow.example.com/testflow`
-permite derivar automaticamente a origem `https://testflow.example.com`. Para várias URLs ou uma
-URL HTTP no front, defina explicitamente `NGINX_PUBLIC_ORIGIN=https://testflow.example.com`.
+define a URL pública única usada nos links de e-mail e permite derivar automaticamente a origem
+`https://testflow.example.com` tanto para o CORS quanto para o Nginx. Para liberar origens extras
+no CORS, use `CORS_ALLOWED_ORIGINS` (lista separada por vírgula contendo apenas `esquema://host[:porta]`,
+sem caminho nem `*`). Se `FRONTEND_URL` usar HTTP, defina explicitamente `NGINX_PUBLIC_ORIGIN=https://testflow.example.com`.
 A origem explícita tem prioridade e aceita somente hostname válido e porta entre 1 e 65535,
 sem caminho ou barra final. Sem ambas as configurações, o padrão local é `https://localhost`.
 O redirecionamento preserva o caminho e usa essa origem confiável; o proxy envia o host do upstream.
 As portas públicas continuam 80/443 (internas 8080/8443). Sem certificados, há fallback HTTP.
+
+### Acesso ao MongoDB e política de autenticação
+
+O MongoDB não publica porta no host e o backend valida `PORT`, `MONGO_URI`, `MONGO_ALLOWED_HOSTS` e `MONGO_AUTH_POLICY` antes de abrir conexão:
+
+- **Nova instalação (recomendado):** defina `MONGO_INITDB_ROOT_USERNAME`, `MONGO_INITDB_ROOT_PASSWORD`, `MONGO_APP_USERNAME` e `MONGO_APP_PASSWORD` no `.env` (o script de inicialização cria o usuário da aplicação com permissão restrita `readWrite` somente em `testflow-db`), aponte `MONGO_URI` com as credenciais da aplicação (`?authSource=testflow-db`) e defina `MONGO_AUTH_POLICY=required`.
+- **Instalação existente (volume `mongo-data` já criado sem autenticação):** não é necessário alterar o banco existente; defina explicitamente `MONGO_AUTH_POLICY=legacy-no-auth` no `.env`.
+- **Destinos permitidos:** por padrão o backend aceita apenas o host `mongodb-service` na `MONGO_URI`. Para outro servidor de banco, liste os hosts aprovados em `MONGO_ALLOWED_HOSTS`.
 
 ### Primeiro administrador
 
