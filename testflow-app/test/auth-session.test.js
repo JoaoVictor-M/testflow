@@ -268,7 +268,7 @@ describe('revogação de sessão e distinção entre 401 e 403', () => {
     });
 
     describe('preservação de sessões legítimas e contas sem campo de versão', () => {
-        test('editar nome ou username mantendo o mesmo perfil e sem nova senha preserva a sessão ativa', async () => {
+        test('editar o nome mantendo o mesmo perfil e sem nova senha preserva a sessão ativa', async () => {
             const member = await createUserAndLogin({ role: 'analyst' });
 
             const renamed = await request(app)
@@ -276,7 +276,6 @@ describe('revogação de sessão e distinção entre 401 e 403', () => {
                 .set('Authorization', `Bearer ${admin.token}`)
                 .send({
                     name: 'Nome Atualizado',
-                    username: `${member.user.username}.novo`,
                     role: 'analyst',
                     password: ''
                 });

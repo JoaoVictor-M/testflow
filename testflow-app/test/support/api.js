@@ -20,6 +20,7 @@ const Scenario = require('../../models/Scenario');
 const User = require('../../models/User');
 const emailService = require('../../services/emailService');
 mock.method(emailService, 'sendInviteEmail', async () => {});
+mock.method(emailService, 'sendLoginChangedEmail', async () => {});
 const { app } = require('../../server');
 
 const ROLES = ['admin', 'analyst', 'viewer'];
