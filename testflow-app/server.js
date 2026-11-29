@@ -37,6 +37,7 @@ const { resolveEvidenceFile } = require('./utils/evidencePath');
 const requestLogger = require('./middleware/requestLogger');
 const { diagnosticError, respondUploadFailure } = require('./utils/diagnostics');
 const uploadDiagnostics = require('./middleware/uploadDiagnostics');
+const serializeAccountChange = require('./middleware/serializeAccountChange');
 const { isDatabaseReady } = require('./services/healthService');
 
 const cleanAuditData = (doc) => {
@@ -357,7 +358,7 @@ app.post('/api/auth/reset-password', resetPasswordLimiter, async (req, res) => {
 });
 
 
-app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
         const { username, email, role, name } = req.body;
 
@@ -365,11 +366,6 @@ app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin', 'analyst
             return res.status(400).json({ message: 'Nome, Username e Email são obrigatórios.' });
         }
 
-
-        // QA Restriction: Cannot create Admin
-        if (req.user.role === 'analyst' && role === 'admin') {
-            return res.status(403).json({ message: 'QAs não têm permissão para criar Administradores.' });
-        }
 
         const existingEmail = await User.findOne({ email });
         if (existingEmail) {
@@ -421,7 +417,7 @@ app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin', 'analyst
     }
 });
 
-app.post('/api/users/generate-username', authMiddleware, async (req, res) => {
+app.post('/api/users/generate-username', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
         const { name } = req.body;
         if (!name || !name.trim()) {
@@ -458,7 +454,7 @@ app.post('/api/users/generate-username', authMiddleware, async (req, res) => {
     }
 });
 
-app.get('/api/users/all', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.get(['/api/users', '/api/users/all'], authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
     try {
         const users = await User.find({}, '-password -sessionVersion -resetPasswordToken -resetPasswordExpires').sort({ username: 1 }).lean();
         res.json(users);
@@ -467,17 +463,7 @@ app.get('/api/users/all', authMiddleware, roleMiddleware(['admin', 'analyst']), 
     }
 });
 
-
-app.get('/api/users', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
-    try {
-        const users = await User.find({ username: { $ne: 'admin' } }, '-password -sessionVersion -resetPasswordToken -resetPasswordExpires').sort({ username: 1 }).lean();
-        res.json(users);
-    } catch (error) {
-        res.status(500).json({ message: error.message });
-    }
-});
-
-app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), serializeAccountChange(async (req, res) => {
     try {
         const { username, password, role, name } = req.body;
         const userId = req.params.id;
@@ -488,17 +474,13 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), 
         }
         const oldUser = await User.findById(userId).lean();
 
-        // QA Restriction: Cannot edit Admin
-        if (req.user.role === 'analyst' && user.role === 'admin') {
-            return res.status(403).json({ message: 'QAs não podem editar Administradores.' });
-        }
-
-        // QA Restriction: Cannot promote to Admin
-        if (req.user.role === 'analyst' && role === 'admin') {
-            return res.status(403).json({ message: 'QAs não podem promover usuários a Administrador.' });
-        }
-
         const roleChanged = Boolean(role && role !== user.role);
+
+        // Quem exclui ou rebaixa outra conta continua admin; só o próprio rebaixamento pode zerar.
+        const demotesSelf = roleChanged && user._id.toString() === req.user.userId;
+        if (demotesSelf && !await User.exists({ role: 'admin', _id: { $ne: user._id } })) {
+            return res.status(409).json({ message: 'É preciso haver ao menos um Administrador. Promova outra conta antes.' });
+        }
         const passwordChanged = typeof password === 'string' && password.trim() !== '';
 
         if (name) user.name = name;
@@ -526,12 +508,13 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), 
     } catch (error) {
         res.status(400).json({ message: error.message });
     }
-});
+}));
 
-app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin']), serializeAccountChange(async (req, res) => {
     try {
         const userId = req.params.id;
-        if (req.user.userId === userId) {
+        // O ObjectId aceita hexadecimal em maiúsculas.
+        if (req.user.userId === userId.toLowerCase()) {
             return res.status(400).json({ message: 'Você não pode deletar a si mesmo.' });
         }
 
@@ -544,9 +527,9 @@ app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
-});
+}));
 
-app.post('/api/users/import', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     const { users } = req.body; // Array of { name, email, role }
     logger.info('Importação de usuários recebida', { count: Array.isArray(users) ? users.length : 0 });
 
@@ -565,13 +548,6 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin', 'analyst'
         if (userData.role === 'admin') {
             results.failed++;
             results.details.push({ ...userData, error: 'Criação de admin não permitida via importação.' });
-            continue;
-        }
-
-        // QA Restriction: Cannot import admins (redundant check but safe)
-        if (req.user.role === 'analyst' && userData.role === 'admin') {
-            results.failed++;
-            results.details.push({ ...userData, error: 'QAs não podem importar Admins.' });
             continue;
         }
 

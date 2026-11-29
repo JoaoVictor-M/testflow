@@ -28,13 +28,15 @@ describe('acesso por perfil e chamada direta', () => {
                 ['get', `/api/scenarios?demandaId=${demanda._id}`],
                 ['get', `/api/scenarios/${scenario._id}`],
                 ['get', '/api/stats'],
-                ['get', '/api/config/allowlist'],
-                ['post', '/api/users/generate-username']
+                ['get', '/api/config/allowlist']
+            ],
+            accountReaders: [
+                ['get', '/api/users'],
+                ['get', '/api/users/all']
             ],
             accounts: [
                 ['post', '/api/auth/register'],
-                ['get', '/api/users'],
-                ['get', '/api/users/all'],
+                ['post', '/api/users/generate-username'],
                 ['put', `/api/users/${id}`],
                 ['delete', `/api/users/${id}`],
                 ['post', '/api/users/import']
@@ -64,7 +66,7 @@ describe('acesso por perfil e chamada direta', () => {
 
     after(dropAndDisconnect);
 
-    const protectedRoutes = () => [...routes.readers, ...routes.accounts, ...routes.writers, ...routes.adminOnly];
+    const protectedRoutes = () => [...routes.readers, ...routes.accountReaders, ...routes.accounts, ...routes.writers, ...routes.adminOnly];
     const countDocuments = async () => Promise.all([User, Project, Demanda, Scenario].map((model) => model.countDocuments()));
     const callRoute = (method, url, token) => {
         const pending = call(method, url, token);
@@ -96,9 +98,9 @@ describe('acesso por perfil e chamada direta', () => {
     });
 
     describe('perfil sem permissão de escrita (viewer)', () => {
-        test('recebe 403 em toda rota de escrita e nada é gravado', async () => {
+        test('recebe 403 em toda rota de escrita ou de contas e nada é gravado', async () => {
             const before = await countDocuments();
-            for (const [method, url] of [...routes.accounts, ...routes.writers, ...routes.adminOnly]) {
+            for (const [method, url] of [...routes.accountReaders, ...routes.accounts, ...routes.writers, ...routes.adminOnly]) {
                 const response = await callRoute(method, url, profiles.viewer.token);
                 assert.equal(response.status, 403, `${method} ${url}`);
                 assert.equal(response.body.message, 'Acesso Proibido: Você não tem permissão para realizar esta ação.');
@@ -107,7 +109,7 @@ describe('acesso por perfil e chamada direta', () => {
         });
 
         test('consulta os dados do projeto, das demandas e dos cenários', async () => {
-            for (const [method, url] of routes.readers.filter(([verb]) => verb === 'get')) {
+            for (const [method, url] of routes.readers) {
                 const response = await callRoute(method, url, profiles.viewer.token);
                 assert.equal(response.status, 200, `${method} ${url}`);
             }
@@ -115,8 +117,8 @@ describe('acesso por perfil e chamada direta', () => {
     });
 
     describe('perfil analyst', () => {
-        test('recebe 403 nas rotas só do admin', async () => {
-            for (const [method, url] of routes.adminOnly) {
+        test('recebe 403 na gestão de contas e nas rotas só do admin', async () => {
+            for (const [method, url] of [...routes.accounts, ...routes.adminOnly]) {
                 const response = await callRoute(method, url, profiles.analyst.token);
                 assert.equal(response.status, 403, `${method} ${url}`);
             }
@@ -132,7 +134,7 @@ describe('acesso por perfil e chamada direta', () => {
 
     describe('perfil admin', () => {
         test('acessa a gestão de contas e valida as entradas vazias', async () => {
-            for (const [method, url] of routes.accounts) {
+            for (const [method, url] of [...routes.accountReaders, ...routes.accounts]) {
                 const response = await callRoute(method, url, profiles.admin.token);
                 assert.ok([200, 400, 404].includes(response.status), `${method} ${url} → ${response.status}`);
             }
@@ -244,13 +246,6 @@ describe('acesso por perfil e chamada direta', () => {
     });
 
     describe('contas de usuário', () => {
-        test('o analyst não cria admin', async () => {
-            const denied = await call('post', '/api/auth/register', profiles.analyst.token)
-                .send({ username: 'conta.admin', name: 'Conta Admin', email: 'conta.admin@example.test', role: 'admin' });
-            assert.equal(denied.status, 403);
-            assert.equal(await User.exists({ username: 'conta.admin' }), null);
-        });
-
         test('sem informar o papel a conta nasce viewer, e o admin cria admin', async () => {
             const noRole = await call('post', '/api/auth/register', profiles.admin.token)
                 .send({ username: 'conta.padrao', name: 'Conta Padrão', email: 'conta.padrao@example.test' });
@@ -261,16 +256,6 @@ describe('acesso por perfil e chamada direta', () => {
             assert.equal(noRole.body.user.role, 'viewer');
             assert.equal(admin.status, 201);
             assert.equal(admin.body.user.role, 'admin');
-        });
-
-        test('o analyst não edita admin nem promove ninguém a admin', async () => {
-            const { token } = profiles.analyst;
-            const edited = await call('put', `/api/users/${profiles.admin.user._id}`, token).send({ name: 'Alterado' });
-            const promoted = await call('put', `/api/users/${profiles.viewer.user._id}`, token).send({ role: 'admin' });
-
-            assert.equal(edited.status, 403);
-            assert.equal(promoted.status, 403);
-            assert.equal((await User.findById(profiles.viewer.user._id).lean()).role, 'viewer');
         });
 
         test('o admin não apaga a si mesmo', async () => {
@@ -291,18 +276,4 @@ describe('acesso por perfil e chamada direta', () => {
         });
     });
 
-    describe('legado: listagem da conta inicial', () => {
-        test('a listagem sem /all omite a conta de username admin', async () => {
-            await User.create({
-                name: 'Conta inicial', username: 'admin', email: 'admin.inicial@example.test',
-                password: 'senha-sintetica-4', role: 'admin'
-            });
-
-            const limited = await call('get', '/api/users', profiles.admin.token);
-            const all = await call('get', '/api/users/all', profiles.admin.token);
-
-            assert.equal(limited.body.some((item) => item.username === 'admin'), false);
-            assert.equal(all.body.some((item) => item.username === 'admin'), true);
-        });
-    });
 });
