@@ -133,6 +133,7 @@ const EvidenceModalContent = ({ isOpen, onClose, demanda, onUpdate }) => {
                 try {
                     const response = await api.post(`/demandas/${targetDemandaId}/evidence`, formData);
                     successCount += 1;
+                    // Notifica o pai mesmo após unmount para manter a lista sincronizada; o pai protege a demanda aberta por ID.
                     onUpdate(response.data);
                     if (isMountedRef.current) {
                         setPendingFiles((prev) => prev.filter((item) => item.id !== entry.id));
@@ -180,20 +181,26 @@ const EvidenceModalContent = ({ isOpen, onClose, demanda, onUpdate }) => {
     const handleConfirmStatusRevert = async () => {
         if (evidenceToDelete) {
             await handleDelete(evidenceToDelete);
-            setEvidenceToDelete(null);
-            setShowStatusRevertWarning(false);
+            if (isMountedRef.current) {
+                setEvidenceToDelete(null);
+                setShowStatusRevertWarning(false);
+            }
         }
     };
 
     const handleDelete = async (evidenceId) => {
+        const targetDemandaId = demanda._id;
+        const previousStatus = demanda.status;
         try {
-            const response = await api.delete(`/demandas/${demanda._id}/evidence/${evidenceId}`);
+            const response = await api.delete(`/demandas/${targetDemandaId}/evidence/${evidenceId}`);
             toast.success('Evidência removida.');
-            if (response.data.status === 'Pendente' && demanda.status === 'Testado') {
+            if (response.data.status === 'Pendente' && previousStatus === 'Testado') {
                 toast('Status da demanda revertido para Pendente', { icon: 'ℹ️' });
             }
             onUpdate(response.data);
-            setSelectedEvidences((prev) => prev.filter((id) => id !== evidenceId));
+            if (isMountedRef.current) {
+                setSelectedEvidences((prev) => prev.filter((id) => id !== evidenceId));
+            }
         } catch (error) {
             console.error(error);
             toast.error('Erro ao remover evidência.');

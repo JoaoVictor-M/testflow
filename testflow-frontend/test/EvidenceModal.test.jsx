@@ -1,10 +1,12 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import toast from 'react-hot-toast/headless';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import api from '../src/api';
 import EvidenceModal from '../src/components/EvidenceModal';
 import { AuthContext } from '../src/context/AuthContext';
+import DemandasListPage from '../src/pages/DemandasListPage';
 import { fakeToken } from './support/token';
 
 const demanda = { _id: 'd1', demandaId: 'PROJ-1', nome: 'Demanda sintética', evidences: [] };
@@ -414,5 +416,107 @@ describe('modal de evidências: upload parcial, retry, cabeçalhos e ciclo de vi
         resolveRequest({ data: new Blob(['late']) });
         await Promise.resolve();
         expect(window.URL.createObjectURL).not.toHaveBeenCalled();
+    });
+
+    test('upload pendente em A com troca para B antes da resposta preserva B e atualiza A na lista', async () => {
+        const demandaA = {
+            _id: 'dA',
+            demandaId: 'DEM-A',
+            nome: 'Demanda A',
+            status: 'Pendente',
+            responsaveis: [],
+            evidences: []
+        };
+        const demandaB = {
+            _id: 'dB',
+            demandaId: 'DEM-B',
+            nome: 'Demanda B',
+            status: 'Pendente',
+            responsaveis: [],
+            evidences: []
+        };
+        const updatedDemandaA = {
+            ...demandaA,
+            status: 'Testado',
+            evidences: [{ _id: 'ev-a1', originalName: 'arquivo-a1.txt', mimetype: 'text/plain', size: 6 }]
+        };
+
+        vi.spyOn(api, 'get').mockImplementation((url) => {
+            if (url.startsWith('/demandas?projectId=')) {
+                return Promise.resolve({ data: [demandaA, demandaB] });
+            }
+            return Promise.resolve({ data: [] });
+        });
+
+        let resolveUploadA;
+        const postSpy = vi.spyOn(api, 'post').mockImplementation(() => new Promise((resolve) => {
+            resolveUploadA = resolve;
+        }));
+
+        const user = userEvent.setup();
+        render(
+            <AuthContext.Provider value={{ user: { id: 'u1', name: 'Analista', role: 'analyst' } }}>
+                <MemoryRouter initialEntries={['/project/p1/demandas']}>
+                    <Routes>
+                        <Route path="/project/:projectId/demandas" element={<DemandasListPage />} />
+                    </Routes>
+                </MemoryRouter>
+            </AuthContext.Provider>
+        );
+
+        const rowA = (await screen.findByText('Demanda A')).closest('tr');
+        const rowB = screen.getByText('Demanda B').closest('tr');
+
+        // Abre modal de A, inicia upload com dois arquivos e fecha antes da resposta.
+        await user.click(within(rowA).getByTitle('Evidências'));
+        expect(await screen.findByText('Evidências de Teste - Demanda A')).toBeInTheDocument();
+
+        await user.upload(document.querySelector('input[type="file"]'), [
+            new File(['file-a1'], 'arquivo-a1.txt', { type: 'text/plain' }),
+            new File(['file-a2'], 'arquivo-a2.txt', { type: 'text/plain' }),
+        ]);
+        await user.click(await screen.findByRole('button', { name: /^Salvar \(2\)/ }));
+        expect(postSpy).toHaveBeenCalledTimes(1);
+        expect(postSpy).toHaveBeenCalledWith('/demandas/dA/evidence', expect.any(FormData));
+
+        await user.click(screen.getByRole('button', { name: 'Fechar' }));
+        await user.click(await screen.findByRole('button', { name: 'Sair sem salvar' }));
+        await waitFor(() => expect(screen.queryByText('Evidências de Teste - Demanda A')).not.toBeInTheDocument());
+
+        // Abre modal de B e adiciona arquivo pendente em B.
+        await user.click(within(rowB).getByTitle('Evidências'));
+        expect(await screen.findByText('Evidências de Teste - Demanda B')).toBeInTheDocument();
+
+        await user.upload(
+            document.querySelector('input[type="file"]'),
+            new File(['file-b'], 'arquivo-b.txt', { type: 'text/plain' })
+        );
+        expect(screen.getByText('arquivo-b.txt')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^Salvar \(1\)/ })).toBeInTheDocument();
+
+        // Resposta tardia do upload de A chega enquanto B está aberto.
+        await act(async () => {
+            resolveUploadA({ data: updatedDemandaA });
+        });
+
+        await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('1 evidência(s) salva(s) com sucesso!'));
+
+        // Modal permanece em B sem remontar nem descartar o arquivo pendente de B, e o 2º arquivo de A não é enviado.
+        expect(screen.getByText('Evidências de Teste - Demanda B')).toBeInTheDocument();
+        expect(screen.queryByText('Evidências de Teste - Demanda A')).not.toBeInTheDocument();
+        expect(screen.getByText('arquivo-b.txt')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^Salvar \(1\)/ })).toBeInTheDocument();
+        expect(postSpy).toHaveBeenCalledTimes(1);
+
+        // Fecha B e abre A: a lista foi atualizada com a evidência salva de A.
+        await user.click(screen.getByRole('button', { name: 'Fechar' }));
+        await user.click(await screen.findByRole('button', { name: 'Sair sem salvar' }));
+        await waitFor(() => expect(screen.queryByText('Evidências de Teste - Demanda B')).not.toBeInTheDocument());
+
+        const updatedRowA = screen.getByText('Demanda A').closest('tr');
+        expect(within(updatedRowA).getByText('Testado')).toBeInTheDocument();
+        await user.click(within(updatedRowA).getByTitle('Evidências'));
+        expect(await screen.findByText('Evidências de Teste - Demanda A')).toBeInTheDocument();
+        expect(screen.getByText('arquivo-a1.txt')).toBeInTheDocument();
     });
 });
