@@ -35,6 +35,8 @@ const { logAudit } = require('./services/auditService');
 const AuditLog = require('./models/AuditLog');
 const { resolveEvidenceFile } = require('./utils/evidencePath');
 const requestLogger = require('./middleware/requestLogger');
+const { diagnosticError, respondUploadFailure } = require('./utils/diagnostics');
+const uploadDiagnostics = require('./middleware/uploadDiagnostics');
 const { isDatabaseReady } = require('./services/healthService');
 
 const cleanAuditData = (doc) => {
@@ -1377,15 +1379,17 @@ const getSecureEvidenceDir = async (demandaIdHash, fallbackDemandaObj = null) =>
 const storage = multer.diskStorage({
     destination: async (req, file, cb) => {
         const demandaId = req.params.id;
-        if (!isValidMongoId(demandaId)) return cb(new Error('ID de demanda inválido'), null);
-
-        const dir = await getSecureEvidenceDir(demandaId);
-        if (!dir) return cb(new Error('Não foi possível obter o diretório de evidências'), null);
-
-        if (!fs.existsSync(dir)) { // eslint-disable-line security/detect-non-literal-fs-filename
-            fs.mkdirSync(dir, { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
+        if (!isValidMongoId(demandaId)) return cb(diagnosticError('validation'), null);
+        try {
+            const dir = await getSecureEvidenceDir(demandaId);
+            if (!dir) return cb(diagnosticError('file'), null);
+            if (!fs.existsSync(dir)) { // eslint-disable-line security/detect-non-literal-fs-filename
+                fs.mkdirSync(dir, { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
+            }
+            cb(null, dir);
+        } catch (error) {
+            cb(error, null);
         }
-        cb(null, dir);
     },
     filename: (req, file, cb) => {
         // Sanitização de nome de arquivo contra path traversal e null bytes
@@ -1421,12 +1425,12 @@ const allowedExtensions = ['.csv', '.xlsx', '.docx', '.doc', '.pdf', '.txt', '.l
 const uploadFilter = (req, file, cb) => {
     const parts = file.originalname.split('.');
     if (parts.length > 2) {
-        return cb(new Error('Apenas arquivos com uma única extensão são permitidos.'));
+        return cb(diagnosticError('validation'));
     }
     
     const ext = path.extname(file.originalname).toLowerCase();
     if (!allowedExtensions.includes(ext)) {
-        return cb(new Error(`Extensão não permitida. Permitidas: ${allowedExtensions.join(', ')}`));
+        return cb(diagnosticError('validation'));
     }
 
     if (!allowedMimeTypes.includes(file.mimetype)) {
@@ -1435,7 +1439,7 @@ const uploadFilter = (req, file, cb) => {
         if (ext === '.mkv') {
             return cb(null, true);
         }
-        return cb(new Error(`MIME Type não permitido pelo backend local: [${file.mimetype}]`));
+        return cb(diagnosticError('validation'));
     }
     
     cb(null, true);
@@ -1449,17 +1453,17 @@ const upload = multer({
 const uploadEvidence = upload.single('file');
 
 // Upload Evidence
-app.post('/api/demandas/:id/evidence', authMiddleware, roleMiddleware(['admin', 'analyst']), (req, res) => {
+app.post('/api/demandas/:id/evidence', authMiddleware, roleMiddleware(['admin', 'analyst']), uploadDiagnostics, (req, res) => {
     uploadEvidence(req, res, async function (err) {
         if (err) {
-            return res.status(400).json({ message: err.message });
+            return respondUploadFailure(res, err);
         }
         try {
             const demandaId = req.params.id;
-            if (!isValidMongoId(demandaId)) return res.status(400).json({ message: 'ID Inválido' });
+            if (!isValidMongoId(demandaId)) return respondUploadFailure(res, diagnosticError('validation'));
 
             const file = req.file;
-            if (!file) return res.status(400).json({ message: 'Nenhum arquivo enviado.' });
+            if (!file) return respondUploadFailure(res, diagnosticError('validation'));
 
             const demanda = await Demanda.findById(demandaId);
             if (!demanda) {
@@ -1480,8 +1484,7 @@ app.post('/api/demandas/:id/evidence', authMiddleware, roleMiddleware(['admin', 
             const populatedDemanda = await Demanda.findById(demanda._id).populate('responsaveis');
             res.status(201).json(populatedDemanda);
         } catch (error) {
-            logger.error('Erro no upload', { err: error });
-            res.status(500).json({ message: error.message });
+            respondUploadFailure(res, error);
         }
     });
 });

@@ -20,7 +20,9 @@ const createTransporter = async () => {
             const transportOptions = {
                 host,
                 port,
-                secure
+                secure,
+                logger: false,
+                debug: false
             };
 
             // Adiciona autenticação apenas se fornecida

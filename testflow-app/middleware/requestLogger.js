@@ -1,7 +1,6 @@
-const { randomUUID } = require('node:crypto');
+const { resolveRequestId } = require('../utils/diagnostics');
 const { logger, runWithRequestId } = require('../utils/logger');
 
-const VALID_REQUEST_ID = /^[\w.-]{8,64}$/;
 // As sondas dos containers rodam a cada poucos segundos e só poluiriam o log.
 const PROBES = new Set(['/health', '/ready']);
 
@@ -9,7 +8,7 @@ const PROBES = new Set(['/health', '/ready']);
 // o modelo da rota (/api/x/:token), nunca o caminho nem a query reais, que podem carregar segredos.
 const requestLogger = (req, res, next) => {
     const incoming = req.get('x-request-id');
-    const requestId = VALID_REQUEST_ID.test(incoming ?? '') ? incoming : randomUUID();
+    const requestId = resolveRequestId(incoming);
     const startedAt = process.hrtime.bigint();
     res.setHeader('X-Request-Id', requestId);
 
