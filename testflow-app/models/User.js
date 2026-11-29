@@ -10,7 +10,7 @@ const userSchema = new mongoose.Schema({
     },
     username: {
         type: String,
-        required: true,
+        required: [true, 'O nome precisa ter letras ou números para gerar o usuário.'],
         unique: true,
         trim: true
     },
@@ -19,7 +19,14 @@ const userSchema = new mongoose.Schema({
         required: true,
         unique: true,
         trim: true,
-        lowercase: true
+        lowercase: true,
+        // Só quando muda: um valor antigo fora do formato não pode travar outras gravações.
+        validate: {
+            validator(value) {
+                return !this.isModified('email') || /^[^\s@]+@[^\s@]+$/.test(value);
+            },
+            message: 'Endereço de email inválido.'
+        }
     },
     password: {
         type: String,
@@ -44,11 +51,13 @@ const userSchema = new mongoose.Schema({
 
 // Hash password before saving
 userSchema.pre('save', async function (next) {
-    if (!this.isModified('password')) return next();
+    // Gravação repetida depois de uma recusa não pode gerar o hash do hash.
+    if (!this.isModified('password') || this.password === this.$locals.passwordHash) return next();
 
     try {
         const salt = await bcrypt.genSalt(10);
         this.password = await bcrypt.hash(this.password, salt);
+        this.$locals.passwordHash = this.password;
         next();
     } catch (err) {
         next(err);

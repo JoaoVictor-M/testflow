@@ -8,14 +8,15 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
 
     const [formData, setFormData] = useState({
         name: '',
-        username: '',
         email: '',
         role: 'viewer'
     });
+    const [suggestion, setSuggestion] = useState({ name: '', username: '' });
     const [isSubmitting, setIsSubmitting] = useState(false);
     const nameRef = useRef(null);
     const nameId = useId();
     const usernameId = useId();
+    const loginChangeId = useId();
     const emailId = useId();
     const roleId = useId();
 
@@ -24,14 +25,12 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
             if (userToEdit) {
                 setFormData({
                     name: userToEdit.name || '',
-                    username: userToEdit.username || '',
                     email: userToEdit.email || '',
                     role: userToEdit.role || 'viewer'
                 });
             } else {
                 setFormData({
                     name: '',
-                    username: '',
                     email: '',
                     role: 'viewer'
                 });
@@ -39,79 +38,34 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
         }
     }, [userToEdit, isModalOpen]);
 
-    // Debounce timer
-    const [typingTimeout, setTypingTimeout] = useState(null);
+    // O servidor deriva o usuário do nome; aqui só se antecipa o resultado.
+    const name = formData.name.trim();
+    const userId = userToEdit?._id;
+    const keepsUsername = Boolean(userToEdit) && name === (userToEdit.name || '').trim();
 
-    const handleNameChange = (e) => {
-        const newName = e.target.value;
-
-        // Update name immediately
-        setFormData(prev => ({ ...prev, name: newName }));
-
-        // 1. Optimistic Update (Client-side generation)
-        // This restores fluidity by attempting to guess the username instantly
-        try {
-            if (newName && newName.trim()) {
-                const parts = newName.trim().split(/\s+/);
-                if (parts.length > 0) {
-                    const first = parts[0];
-                    const last = parts.length > 1 ? parts[parts.length - 1] : '';
-
-                    const normalize = (str) => {
-                        // Same logic as backend to minimize jumps
-                        return str ? str.normalize('NFD').replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "") : "";
-                    };
-
-                    let generated = normalize(first);
-                    if (last) {
-                        generated += `.${normalize(last)}`;
-                    }
-
-                    if (generated) {
-                        // Set the "guess" immediately
-                        setFormData(prev => ({ ...prev, username: generated }));
-                    }
-                }
-            } else {
-                setFormData(prev => ({ ...prev, username: '' }));
+    useEffect(() => {
+        if (!isModalOpen || !name || keepsUsername) return undefined;
+        let outdated = false; // resposta atrasada não substitui a do nome atual
+        const timeoutId = setTimeout(async () => {
+            try {
+                const { data } = await api.post('/users/generate-username', { name, userId });
+                if (!outdated) setSuggestion({ name, username: data.username });
+            } catch (error) {
+                console.error('Erro ao sugerir usuário:', error);
             }
-        } catch (err) {
-            console.error("Erro na geração otimista:", err);
-        }
+        }, 600);
+        return () => {
+            outdated = true;
+            clearTimeout(timeoutId);
+        };
+    }, [isModalOpen, name, userId, keepsUsername]);
 
-        // Clear previous timeout
-        if (typingTimeout) {
-            clearTimeout(typingTimeout);
-        }
-
-        // 2. Background Validation (Server-side uniqueness check)
-        // Only call API if name has valid length
-        if (newName && newName.trim().length > 2) {
-            const timeoutId = setTimeout(async () => {
-                try {
-                    const token = localStorage.getItem('token');
-                    const config = { headers: { Authorization: `Bearer ${token}` } };
-                    const response = await api.post(
-                        '/users/generate-username',
-                        { name: newName },
-                        config
-                    );
-
-                    // Only update if server returns something different (collision handled)
-                    if (response.data && response.data.username) {
-                        setFormData(prev => {
-                            // If the user hasn't typed something completely different in the meantime...
-                            // (Simple check: simplistic approach rely on React state consistency)
-                            return { ...prev, username: response.data.username };
-                        });
-                    }
-                } catch (error) {
-                    console.error("Erro ao validar usuário:", error);
-                }
-            }, 600); // 600ms debounce
-            setTypingTimeout(timeoutId);
-        }
-    };
+    // A sugestão só vale para o nome que a pediu.
+    const suggested = suggestion.name === name ? suggestion.username : '';
+    const username = keepsUsername ? userToEdit.username : suggested;
+    const loginChange = userToEdit && username && username !== userToEdit.username
+        ? `O login passará de "${userToEdit.username}" para "${username}". Avise a pessoa.`
+        : '';
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -124,7 +78,10 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
             let response;
             if (userToEdit) {
                 response = await api.put(`/users/${userToEdit._id}`, formData, config);
-                toast.success('Usuário atualizado com sucesso!');
+                const saved = response.data.user.username;
+                toast.success(saved === userToEdit.username
+                    ? 'Usuário atualizado com sucesso!'
+                    : `Usuário atualizado. O login agora é "${saved}".`);
                 onSaveSuccess(response.data.user, 'update');
             } else {
                 response = await api.post('/auth/register', formData, config);
@@ -151,7 +108,7 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
                     ref={nameRef}
                     type="text"
                     value={formData.name}
-                    onChange={handleNameChange}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     className="mt-1 w-full input-style"
                     required
                     maxLength={100}
@@ -175,10 +132,13 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
                 <input
                     id={usernameId}
                     type="text"
-                    value={formData.username}
+                    value={username}
                     readOnly
+                    placeholder="Gerado a partir do nome"
+                    aria-describedby={loginChangeId}
                     className="mt-1 w-full input-style bg-gray-100 text-gray-500 cursor-not-allowed dark:bg-neutral-900 dark:text-gray-400 dark:border-neutral-600"
                 />
+                <p id={loginChangeId} role="status" className="mt-1 text-sm text-amber-700 dark:text-amber-400">{loginChange}</p>
             </div>
 
             <div>

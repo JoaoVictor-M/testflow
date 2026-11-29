@@ -166,6 +166,14 @@ const sendInviteEmail = async (to, username, name, setupLink) => {
     await sendEmail(to, subject, html, 'invite');
 };
 
+// O usuário tem só letras, números e ponto: dispensa escape no HTML.
+const sendLoginChangedEmail = async (to, username) => {
+    const html = `
+        <p>O seu usuário de acesso ao TestFlow mudou para <strong>${username}</strong>.</p>
+        <p>Use o novo usuário no próximo login.</p>`;
+    await sendEmail(to, 'Seu usuário de acesso mudou - TestFlow', html, 'login-changed');
+};
+
 const sendResetPasswordEmail = async (to, name, resetLink) => {
     const subject = 'Recuperação de Senha - TestFlow';
 
@@ -286,4 +294,4 @@ const reloadConfig = async () => {
     processQueue();
 };
 
-module.exports = { sendInviteEmail, sendResetPasswordEmail, reloadConfig, processQueue };
+module.exports = { sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail, reloadConfig, processQueue };

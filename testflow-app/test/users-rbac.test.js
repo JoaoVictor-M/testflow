@@ -234,7 +234,7 @@ describe('gestão de contas por perfil e último administrador', () => {
 
         const refusals = {
             'nome inválido': () => ({ name: 'x'.repeat(101) }),
-            'username repetido': () => ({ username: first.username })
+            'e-mail repetido': () => ({ email: first.email })
         };
 
         for (const [name, change] of Object.entries(refusals)) {
