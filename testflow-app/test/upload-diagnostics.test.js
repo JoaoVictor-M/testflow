@@ -19,7 +19,7 @@ describe('diagnóstico sintético de upload', () => {
         ({ analyst, viewer } = await createProfiles());
         const project = await Project.create({ title: 'Synthetic diagnostics' });
         demanda = await Demanda.create({ demandaId: evidence.prefix, nome: 'Synthetic', project: project._id });
-        evidence.track(path.join(evidenceRoot, `${demanda.demandaId}_Synthetic`));
+        evidence.track(path.join(evidenceRoot, String(demanda._id)));
     });
     after(async () => { evidence.cleanup(); await dropAndDisconnect(); });
 
@@ -83,7 +83,7 @@ describe('diagnóstico sintético de upload', () => {
         assert.deepEqual(current.evidences, previous.evidences);
         assert.ok(previous.evidences.length > 0);
         for (const file of previous.evidences) {
-            const stored = path.join(evidenceRoot, `${demanda.demandaId}_Synthetic`, file.filename);
+            const stored = path.join(evidenceRoot, String(demanda._id), file.filename);
             assert.equal(fs.existsSync(stored), true); // eslint-disable-line security/detect-non-literal-fs-filename
         }
     });
@@ -98,11 +98,13 @@ describe('diagnóstico sintético de upload', () => {
 
     test('falha no diretório responde sem pendurar callback e sem expor caminho', async (t) => {
         const lines = capture(t);
+        // Demanda inédita força a criação do diretório imutável pelo Multer.
+        const fresh = await Demanda.create({ demandaId: `${evidence.prefix}F`, nome: 'Fresh', project: demanda.project });
+        evidence.track(path.join(evidenceRoot, String(fresh._id)));
         t.mock.method(fs, 'mkdirSync', () => { throw Object.assign(new Error('/private SMTP password'), { code: 'ENOSPC' }); });
-        // Pasta inédita força a criação do diretório pelo Multer.
-        await Demanda.updateOne({ _id: demanda._id }, { nome: 'Fresh' });
-        t.after(() => Demanda.updateOne({ _id: demanda._id }, { nome: 'Synthetic' }));
-        const response = await upload();
+        const response = await call('post', `/api/demandas/${fresh._id}/evidence`, analyst.token)
+            .set('X-Request-Id', 'synthetic-upload-001')
+            .attach('file', Buffer.from('synthetic-payload'), { filename: 'synthetic.txt', contentType: 'text/plain' });
         assert.equal(response.status, 500);
         assert.equal(eventOf(lines).category, 'file');
         assert.equal(JSON.stringify(response.body).includes('/private'), false);

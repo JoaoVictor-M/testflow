@@ -28,15 +28,21 @@ const isFileStillReferenced = async (targetPath, filename, evidenceBaseDir) => {
     const normalizedTarget = path.resolve(targetPath);
     const activeDemandas = await Demanda.find(
         { 'evidences.filename': filename },
-        'demandaId nome'
+        'demandaId nome evidences.filename evidences.storageDir'
     ).lean();
 
     for (const demanda of activeDemandas) {
-        for (const relativeDir of candidateEvidenceDirsForDemanda(demanda)) {
-            const subdir = resolveEvidenceSubdir(evidenceBaseDir, relativeDir);
-            const candidatePath = subdir && resolveEvidenceFile(subdir, filename);
-            if (candidatePath && path.resolve(candidatePath) === normalizedTarget) {
-                return true;
+        const matchingEvidences = Array.isArray(demanda.evidences)
+            ? demanda.evidences.filter((item) => item && item.filename === filename)
+            : [];
+        const targets = matchingEvidences.length > 0 ? matchingEvidences : [null];
+        for (const evidence of targets) {
+            for (const relativeDir of candidateEvidenceDirsForDemanda(demanda, evidence)) {
+                const subdir = resolveEvidenceSubdir(evidenceBaseDir, relativeDir);
+                const candidatePath = subdir && resolveEvidenceFile(subdir, filename);
+                if (candidatePath && path.resolve(candidatePath) === normalizedTarget) {
+                    return true;
+                }
             }
         }
     }
@@ -56,9 +62,9 @@ const cleanupDemandasEvidenceFiles = async ({
 
     for (const demanda of demandas) {
         const evidences = Array.isArray(demanda.evidences) ? demanda.evidences : [];
-        const candidateDirs = candidateEvidenceDirsForDemanda(demanda);
+        const demandaCandidateDirs = candidateEvidenceDirsForDemanda(demanda);
 
-        for (const relativeDir of candidateDirs) {
+        for (const relativeDir of demandaCandidateDirs) {
             const subdir = resolveEvidenceSubdir(evidenceBaseDir, relativeDir);
             if (subdir) dirsToPrune.add(subdir);
         }
@@ -66,7 +72,7 @@ const cleanupDemandasEvidenceFiles = async ({
         for (const evidence of evidences) {
             if (!evidence || typeof evidence.filename !== 'string' || !evidence.filename) continue;
 
-            for (const relativeDir of candidateDirs) {
+            for (const relativeDir of candidateEvidenceDirsForDemanda(demanda, evidence)) {
                 const subdir = resolveEvidenceSubdir(evidenceBaseDir, relativeDir);
                 const filePath = subdir && resolveEvidenceFile(subdir, evidence.filename);
                 if (!filePath) continue;
@@ -160,5 +166,6 @@ const executeDemandaCascadeDeletion = async ({
 
 module.exports = {
     executeDemandaCascadeDeletion,
-    executeProjectCascadeDeletion
+    executeProjectCascadeDeletion,
+    isFileStillReferenced
 };
