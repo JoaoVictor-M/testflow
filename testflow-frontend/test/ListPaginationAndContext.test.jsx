@@ -266,6 +266,22 @@ describe('EmailSettings, UsersManager e AuditLogsPage: estados assíncronos e or
         expect(screen.getByText('usuario.01')).toBeInTheDocument();
     });
 
+    test('UsersManager mostra as contas ao analista sem nenhuma ação', async () => {
+        vi.spyOn(api, 'get').mockResolvedValue({ data: makeUsers(1) });
+        render(
+            <AuthContext.Provider value={{ user: { role: 'analyst', name: 'Ana Teste' } }}>
+                <MemoryRouter initialEntries={['/users']}><UsersManager /></MemoryRouter>
+            </AuthContext.Provider>
+        );
+
+        expect(await screen.findByText('usuario.01')).toBeInTheDocument();
+        for (const title of ['Editar', 'Resetar Senha', 'Excluir']) {
+            expect(screen.queryByTitle(title)).not.toBeInTheDocument();
+        }
+        expect(screen.queryByRole('button', { name: /Novo Usuário|Importar CSV/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('columnheader', { name: 'Ações' })).not.toBeInTheDocument();
+    });
+
     test('AuditLogsPage ignora resposta atrasada fora de ordem e distingue erro de vazio', async () => {
         const resolvers = [];
         vi.spyOn(api, 'get').mockImplementation((url) => {

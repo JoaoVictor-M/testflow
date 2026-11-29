@@ -28,7 +28,9 @@ Testes e verificações: `scripts/check.sh quality` (veja o [guia de desenvolvim
 
 `POST /api/auth/login` devolve um token JWT, enviado depois no cabeçalho
 `Authorization: Bearer <token>`. Os perfis são `admin`, `analyst` e `viewer`; as rotas que
-criam, alteram ou excluem dados exigem `admin` ou `analyst`.
+criam, alteram ou excluem dados exigem `admin` ou `analyst`. Contas de usuário só são criadas,
+alteradas, importadas ou excluídas por `admin` (`analyst` apenas consulta), e o último `admin`
+não pode ser rebaixado nem excluído.
 
 ## Rotas
 
