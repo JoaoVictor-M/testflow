@@ -38,14 +38,15 @@ chmod +x "$tmp/bin/id"
 run_target() {
   : > "$tmp/docker.log"
   rm -f "$tmp/env.copy"
-  PATH="$tmp/bin:$PATH" TESTFLOW_DOCKER_LOG="$tmp/docker.log" TESTFLOW_PROJECT_LOG="$tmp/project" \
-    TESTFLOW_ENV_COPY="$tmp/env.copy" TESTFLOW_FAIL_ON="$2" sh "$tmp/repo/scripts/ci/$1" > "$tmp/output" 2>&1
+  HOME="${TEST_HOME:-$tmp/home}" PATH="$tmp/bin:$PATH" TESTFLOW_DOCKER_LOG="$tmp/docker.log" TESTFLOW_PROJECT_LOG="$tmp/project" \
+    TESTFLOW_ENV_COPY="$tmp/env.copy" TESTFLOW_FAIL_ON="$2" sh "${TARGET_DIR:-$tmp/repo}/scripts/ci/$1" > "$tmp/output" 2>&1
 }
-cleaned() { grep -q 'down --remove-orphans' "$tmp/docker.log" && [ -z "$(ls -A "$tmp/repo/.cache")" ]; }
+cleaned() { grep -q 'down -v --rmi local --remove-orphans' "$tmp/docker.log" && [ -z "$(ls -A "${TARGET_DIR:-$tmp/repo}/.cache")" ]; }
 
 # dast-full starts only mongodb-service and backend-service on the shared compose layers.
 run_target dast-full.sh @never@
 first_project=$(cat "$tmp/project")
+[ "$first_project" = 'testflow-teste-repo' ]
 grep -q -- '-f docker-compose.yml -f docker-compose.teste.yml up -d --build --wait --wait-timeout 180 mongodb-service backend-service' "$tmp/docker.log"
 grep -q -- '--user 1001:1001 -w /zap/wrk -e HOME=/tmp -e USER=zap -e JAVA_TOOL_OPTIONS=-Duser.home=/tmp' "$tmp/docker.log"
 grep -q 'zap-full-scan.py -t http://backend-service:3000 -r report_html.html' "$tmp/docker.log"
@@ -53,10 +54,13 @@ cleaned
 echo 'ok - dast-full runs on isolated production+test layers and cleans up'
 
 run_target dast-full.sh @never@
-[ "$first_project" != "$(cat "$tmp/project")" ]
-echo 'ok - concurrent runs never share a Compose project'
+[ "$first_project" = "$(cat "$tmp/project")" ]
+cp -R "$tmp/repo" "$tmp/Other Tree"
+TARGET_DIR="$tmp/Other Tree" run_target dast-full.sh @never@
+[ "$(cat "$tmp/project")" = 'testflow-teste-other-tree' ]
+echo 'ok - project name is fixed per worktree and distinct across worktrees'
 
-for failure in 'up -d' zap-full-scan.py 'logs mongodb-service' 'down --remove-orphans'; do
+for failure in 'up -d' zap-full-scan.py 'logs mongodb-service' 'down -v --rmi local --remove-orphans'; do
   if run_target dast-full.sh "$failure"; then echo "FAIL - dast-full accepted failure: $failure" >&2; exit 1; fi
   cleaned
   [ "$failure" != 'up -d' ] || ! grep -q 'zap-full-scan.py' "$tmp/docker.log"
@@ -66,6 +70,8 @@ echo 'ok - dast-full propagates every failure and removes temporary secrets'
 # e2e starts the full browser stack with seeded admin and redacts/refuses credential leaks.
 run_target e2e.sh @never@
 grep -q -- '-f docker-compose.yml -f docker-compose.teste.yml up -d --build --wait --wait-timeout 180 mongodb-service backend-service frontend-service nginx-service' "$tmp/docker.log"
+grep -q -- "--mount type=bind,source=$tmp/home/.cache/tf-scanners/npm,target=/cache/npm" "$tmp/docker.log"
+grep -q -- '-e npm_config_cache=/cache/npm' "$tmp/docker.log"
 grep -q -- '-w /work/tests/e2e' "$tmp/docker.log"
 grep -q 'npx playwright test' "$tmp/docker.log"
 grep -qx 'TESTFLOW_E2E_USER=admin' "$tmp/env.copy"
@@ -75,6 +81,13 @@ password=$(sed -n 's/^TESTFLOW_E2E_PASSWORD=//p' "$tmp/env.copy")
 ! grep -qF "$password" "$tmp/docker.log"
 cleaned
 echo 'ok - e2e starts the browser stack and keeps credentials off the command line'
+
+mkdir -p "$tmp/ro-home/.cache/tf-scanners"
+chmod 500 "$tmp/ro-home/.cache/tf-scanners"
+if TEST_HOME="$tmp/ro-home" run_target e2e.sh @never@; then echo 'FAIL - e2e accepted unwritable cache' >&2; exit 1; fi
+[ ! -s "$tmp/docker.log" ]
+chmod 700 "$tmp/ro-home/.cache/tf-scanners"
+echo 'ok - e2e stops before calling docker when the shared npm cache is unwritable'
 
 if TESTFLOW_LEAK=report run_target e2e.sh @never@; then echo 'FAIL - e2e accepted a report' >&2; exit 1; fi
 grep -q 'left a report' "$tmp/output" && cleaned
@@ -91,7 +104,7 @@ cleaned
 echo 'ok - dast-baseline runs the plan against the same stack and cleans up'
 
 for target in e2e.sh dast-baseline.sh; do
-  for failure in 'run --rm --no-deps -T backend-service' 'up -d' 'playwright test' 'zap.sh' 'down --remove-orphans'; do
+  for failure in 'run --rm --no-deps -T backend-service' 'up -d' 'playwright test' 'zap.sh' 'down -v --rmi local --remove-orphans'; do
     case "$target:$failure" in e2e.sh:zap.sh | dast-baseline.sh:'playwright test') continue ;; esac
     if run_target "$target" "$failure"; then echo "FAIL - $target accepted failure: $failure" >&2; exit 1; fi
     cleaned

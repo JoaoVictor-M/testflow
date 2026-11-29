@@ -53,19 +53,18 @@ start_ci_stack() {
 close_ci_stack() {
   result=$?
   trap - EXIT INT TERM
-  ci_compose down --remove-orphans || result=1
+  ci_compose down -v --rmi local --remove-orphans || result=1
   rm -rf "$ci_directory"
   exit "$result"
 }
 
-# Starts an isolated Compose project per worktree/run and removes it, with its secrets, on every exit.
+# Starts an isolated Compose project per worktree and removes it, with its secrets, on every exit.
 open_ci_stack() {
   mkdir -p .cache reports
   ci_directory=$(mktemp -d "$PWD/.cache/testflow-ci.XXXXXX")
   worktree=$(basename "$PWD" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n_-' '-')
-  suffix=$(basename "$ci_directory" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n_-' '-')
   export TESTFLOW_CI_ENV="$ci_directory/backend.env"
-  export TESTFLOW_CI_PROJECT="testflow-ci-${worktree}-${suffix}"
+  export TESTFLOW_CI_PROJECT="testflow-teste-${worktree}"
   trap close_ci_stack EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
