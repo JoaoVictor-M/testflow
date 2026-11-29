@@ -37,7 +37,7 @@ const path = require('path');
 const { logAudit } = require('./services/auditService');
 const AuditLog = require('./models/AuditLog');
 const {
-    pinLegacyStorageDirs,
+    buildLegacyStorageDirPinUpdate,
     resolveEvidenceDirForRead,
     resolveEvidenceFile,
     resolveEvidenceSubdir
@@ -927,13 +927,20 @@ app.put('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
             responsaveis: responsavelIds
         };
         const oldDemanda = await Demanda.findById(req.params.id).lean();
+        const setFields = { ...demandaData };
+        const updateOptions = { new: true, runValidators: true };
         if (oldDemanda && (oldDemanda.demandaId !== req.body.demandaId || oldDemanda.nome !== req.body.nome)) {
-            const pinnedEvidences = pinLegacyStorageDirs(getBaseEvidenceDir(), oldDemanda);
-            if (pinnedEvidences) {
-                demandaData.evidences = pinnedEvidences;
+            const pinUpdate = buildLegacyStorageDirPinUpdate(getBaseEvidenceDir(), oldDemanda);
+            if (pinUpdate) {
+                Object.assign(setFields, pinUpdate.setFields);
+                updateOptions.arrayFilters = pinUpdate.arrayFilters;
             }
         }
-        const updatedDemanda = await Demanda.findByIdAndUpdate(req.params.id, demandaData, { new: true, runValidators: true }).lean();
+        const updatedDemanda = await Demanda.findByIdAndUpdate(
+            req.params.id,
+            { $set: setFields },
+            updateOptions
+        ).lean();
         if (!updatedDemanda) return res.status(404).json({ message: 'Demanda não encontrada' });
         await logAudit('UPDATE', 'Demanda', updatedDemanda._id, req.user.userId, { old: cleanAuditData(oldDemanda), new: cleanAuditData(updatedDemanda) });
         const populatedDemanda = await Demanda.findById(updatedDemanda._id).populate('responsaveis');

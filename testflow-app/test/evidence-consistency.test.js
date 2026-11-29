@@ -7,6 +7,7 @@ const { call, createEvidenceTracker, createProfiles, evidenceRoot } = require('.
 const { connectTo, dropAndDisconnect } = require('./support/database');
 const Demanda = require('../models/Demanda');
 const Project = require('../models/Project');
+const { buildLegacyStorageDirPinUpdate } = require('../utils/evidencePath');
 const { logger } = require('../utils/logger');
 
 describe('identidade estável e consistência de evidências', () => {
@@ -318,6 +319,205 @@ describe('identidade estável e consistência de evidências', () => {
         assert.equal(serialized.includes('EACCES'), true);
         assert.equal(serialized.includes(ev.filename), false);
         assert.equal(serialized.includes(evidenceRoot), false);
+    });
+    });
+
+    describe('fixação atômica e idempotente de storageDir em demandas legadas', () => {
+    const project = () => projectA;
+
+    test('upload concorrente durante renomeação de demanda legada não perde metadados', async (t) => {
+        const legacyCode = `CONCU${tracker.prefix}`;
+        const legacyDirName = `${legacyCode}_AntesUpload`;
+        const legacyDir = tracker.track(path.join(evidenceRoot, legacyDirName));
+        const legacyFile = '1700-3001-legado.txt';
+        fs.mkdirSync(legacyDir, { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
+        fs.writeFileSync(path.join(legacyDir, legacyFile), 'legado original'); // eslint-disable-line security/detect-non-literal-fs-filename
+
+        const demanda = await Demanda.create({
+            demandaId: legacyCode,
+            nome: 'AntesUpload',
+            project: project()._id,
+            evidences: [{ filename: legacyFile, originalName: 'legado.txt', mimetype: 'text/plain', size: 15 }]
+        });
+        stableDirOf(demanda);
+
+        const originalUpdate = Demanda.findByIdAndUpdate.bind(Demanda);
+        let concurrentUploadDone = false;
+        let uploadedEvidenceId = null;
+
+        t.mock.method(Demanda, 'findByIdAndUpdate', function (...args) {
+            if (!concurrentUploadDone && String(args[0]) === String(demanda._id)) {
+                concurrentUploadDone = true;
+                const query = originalUpdate(...args);
+                const origExec = query.exec.bind(query);
+                query.exec = async () => {
+                    const up = await upload(demanda._id, { name: 'concorrente.txt', content: 'upload concorrente' });
+                    assert.equal(up.status, 201);
+                    uploadedEvidenceId = up.body.evidences.find((e) => e.originalName === 'concorrente.txt')._id;
+                    return origExec();
+                };
+                return query;
+            }
+            return originalUpdate(...args);
+        });
+
+        const renamed = await call('put', `/api/demandas/${demanda._id}`, profiles.analyst.token)
+            .send({ demandaId: `CONCU2${tracker.prefix}`, nome: 'DepoisUpload', status: 'Testando', responsaveis: [] });
+        assert.equal(renamed.status, 200);
+        assert.equal(concurrentUploadDone, true);
+
+        const persisted = await Demanda.findById(demanda._id).lean();
+        assert.equal(persisted.evidences.length, 2);
+
+        const legacyEv = persisted.evidences.find((e) => e.filename === legacyFile);
+        const newEv = persisted.evidences.find((e) => String(e._id) === String(uploadedEvidenceId));
+        assert.equal(legacyEv.storageDir, legacyDirName);
+        assert.equal(newEv.storageDir, String(demanda._id));
+
+        const readLegacy = await call('get', `/api/demandas/${demanda._id}/evidence/${legacyEv._id}/file`, profiles.viewer.token);
+        assert.equal(readLegacy.status, 200);
+        assert.equal(readLegacy.text, 'legado original');
+
+        const readNew = await call('get', `/api/demandas/${demanda._id}/evidence/${newEv._id}/file`, profiles.viewer.token);
+        assert.equal(readNew.status, 200);
+        assert.equal(readNew.text, 'upload concorrente');
+    });
+
+    test('exclusão concorrente durante renomeação de demanda legada não ressuscita evidência removida', async (t) => {
+        const legacyCode = `CONCD${tracker.prefix}`;
+        const legacyDirName = `${legacyCode}_AntesDelete`;
+        const legacyDir = tracker.track(path.join(evidenceRoot, legacyDirName));
+        const fileRemoved = '1700-3002-removida.txt';
+        const fileKept = '1700-3003-mantida.txt';
+        fs.mkdirSync(legacyDir, { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
+        fs.writeFileSync(path.join(legacyDir, fileRemoved), 'sera removida'); // eslint-disable-line security/detect-non-literal-fs-filename
+        fs.writeFileSync(path.join(legacyDir, fileKept), 'fica mantida'); // eslint-disable-line security/detect-non-literal-fs-filename
+
+        const demanda = await Demanda.create({
+            demandaId: legacyCode,
+            nome: 'AntesDelete',
+            project: project()._id,
+            evidences: [
+                { filename: fileRemoved, originalName: 'removida.txt', mimetype: 'text/plain', size: 13 },
+                { filename: fileKept, originalName: 'mantida.txt', mimetype: 'text/plain', size: 12 },
+            ]
+        });
+        const [evRemoved, evKept] = demanda.evidences;
+
+        const originalUpdate = Demanda.findByIdAndUpdate.bind(Demanda);
+        let concurrentDeleteDone = false;
+
+        t.mock.method(Demanda, 'findByIdAndUpdate', function (...args) {
+            if (!concurrentDeleteDone && String(args[0]) === String(demanda._id)) {
+                concurrentDeleteDone = true;
+                const query = originalUpdate(...args);
+                const origExec = query.exec.bind(query);
+                query.exec = async () => {
+                    const del = await call('delete', `/api/demandas/${demanda._id}/evidence/${evRemoved._id}`, profiles.analyst.token);
+                    assert.equal(del.status, 200);
+                    return origExec();
+                };
+                return query;
+            }
+            return originalUpdate(...args);
+        });
+
+        const renamed = await call('put', `/api/demandas/${demanda._id}`, profiles.analyst.token)
+            .send({ demandaId: `CONCD2${tracker.prefix}`, nome: 'DepoisDelete', status: 'Testando', responsaveis: [] });
+        assert.equal(renamed.status, 200);
+        assert.equal(concurrentDeleteDone, true);
+
+        const persisted = await Demanda.findById(demanda._id).lean();
+        assert.equal(persisted.evidences.length, 1);
+        assert.equal(String(persisted.evidences[0]._id), String(evKept._id));
+        assert.equal(persisted.evidences[0].storageDir, legacyDirName);
+
+        const readKept = await call('get', `/api/demandas/${demanda._id}/evidence/${evKept._id}/file`, profiles.viewer.token);
+        assert.equal(readKept.status, 200);
+        assert.equal(readKept.text, 'fica mantida');
+    });
+
+    test('massa sintética: nomes iguais, legado e novo convivendo, arquivo ausente e fixação idempotente sem tocar no disco', async () => {
+        const sharedCode = `MASSA${tracker.prefix}`;
+        const sharedDirName = `${sharedCode}_MesmoNome`;
+        const sharedDir = tracker.track(path.join(evidenceRoot, sharedDirName));
+        const fileA = '1700-4001-a.txt';
+        const fileB = '1700-4002-b.txt';
+        const missingFile = '1700-4003-ausente.txt';
+        fs.mkdirSync(sharedDir, { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
+        fs.writeFileSync(path.join(sharedDir, fileA), 'conteudo demanda A'); // eslint-disable-line security/detect-non-literal-fs-filename
+        fs.writeFileSync(path.join(sharedDir, fileB), 'conteudo demanda B'); // eslint-disable-line security/detect-non-literal-fs-filename
+
+        const demandaA = await Demanda.create({
+            demandaId: sharedCode,
+            nome: 'MesmoNome',
+            project: project()._id,
+            evidences: [
+                { filename: fileA, originalName: 'a.txt', mimetype: 'text/plain', size: 18 },
+                { filename: missingFile, originalName: 'ausente.txt', mimetype: 'text/plain', size: 10 },
+            ]
+        });
+        const demandaB = await Demanda.create({
+            demandaId: sharedCode,
+            nome: 'MesmoNome',
+            project: project()._id,
+            evidences: [{ filename: fileB, originalName: 'b.txt', mimetype: 'text/plain', size: 18 }]
+        });
+
+        // Convivência: demandaA também recebe um anexo novo na pasta estável por ObjectId.
+        const stableDirA = stableDirOf(demandaA);
+        const uploadedNew = await upload(demandaA._id, { name: 'novo.txt', content: 'anexo novo estavel' });
+        assert.equal(uploadedNew.status, 201);
+        const newEv = uploadedNew.body.evidences.find((e) => e.originalName === 'novo.txt');
+
+        const filesBefore = {
+            shared: fs.readdirSync(sharedDir).sort(), // eslint-disable-line security/detect-non-literal-fs-filename
+            stableA: fs.readdirSync(stableDirA).sort(), // eslint-disable-line security/detect-non-literal-fs-filename
+        };
+
+        // 1ª renomeação fixa storageDir apenas nos anexos legados (inclusive ausente), preservando o anexo novo.
+        const rename1 = await call('put', `/api/demandas/${demandaA._id}`, profiles.analyst.token)
+            .send({ demandaId: `MASSA1${tracker.prefix}`, nome: 'Renomeada 1', status: 'Testando', responsaveis: [] });
+        assert.equal(rename1.status, 200);
+
+        const after1 = await Demanda.findById(demandaA._id).lean();
+        const pinnedLegacyA = after1.evidences.find((e) => e.filename === fileA);
+        const pinnedMissing = after1.evidences.find((e) => e.filename === missingFile);
+        const keptNew = after1.evidences.find((e) => String(e._id) === String(newEv._id));
+        assert.equal(pinnedLegacyA.storageDir, sharedDirName);
+        assert.equal(pinnedMissing.storageDir, sharedDirName);
+        assert.equal(keptNew.storageDir, String(demandaA._id));
+
+        // Nenhum arquivo real foi movido ou criado no disco durante a fixação.
+        assert.deepEqual(fs.readdirSync(sharedDir).sort(), filesBefore.shared); // eslint-disable-line security/detect-non-literal-fs-filename
+        assert.deepEqual(fs.readdirSync(stableDirA).sort(), filesBefore.stableA); // eslint-disable-line security/detect-non-literal-fs-filename
+
+        // Idempotência: repetir a fixação não altera nada nem sobrescreve storageDir com o nome intermediário.
+        assert.equal(buildLegacyStorageDirPinUpdate(evidenceRoot, after1), null);
+        const rename2 = await call('put', `/api/demandas/${demandaA._id}`, profiles.analyst.token)
+            .send({ demandaId: `MASSA2${tracker.prefix}`, nome: 'Renomeada 2', status: 'Testando', responsaveis: [] });
+        assert.equal(rename2.status, 200);
+        const after2 = await Demanda.findById(demandaA._id).lean();
+        assert.deepEqual(
+            after2.evidences.map((e) => ({ id: String(e._id), storageDir: e.storageDir })),
+            after1.evidences.map((e) => ({ id: String(e._id), storageDir: e.storageDir }))
+        );
+
+        // Leitura após renomeações: legado A, novo A e legado B (nome igual) funcionam; arquivo ausente retorna 404.
+        const readLegacyA = await call('get', `/api/demandas/${demandaA._id}/evidence/${pinnedLegacyA._id}/file`, profiles.viewer.token);
+        assert.equal(readLegacyA.status, 200);
+        assert.equal(readLegacyA.text, 'conteudo demanda A');
+
+        const readNewA = await call('get', `/api/demandas/${demandaA._id}/evidence/${keptNew._id}/file`, profiles.viewer.token);
+        assert.equal(readNewA.status, 200);
+        assert.equal(readNewA.text, 'anexo novo estavel');
+
+        const readMissing = await call('get', `/api/demandas/${demandaA._id}/evidence/${pinnedMissing._id}/file`, profiles.viewer.token);
+        assert.equal(readMissing.status, 404);
+
+        const readB = await call('get', `/api/demandas/${demandaB._id}/evidence/${demandaB.evidences[0]._id}/file`, profiles.viewer.token);
+        assert.equal(readB.status, 200);
+        assert.equal(readB.text, 'conteudo demanda B');
     });
     });
 });

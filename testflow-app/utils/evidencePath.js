@@ -98,20 +98,18 @@ const resolveEvidenceDirForRead = (baseDir, demanda, evidence = null) => {
     return stable ? resolveEvidenceSubdir(baseDir, stable) : null;
 };
 
-// Fixa storageDir em evidências legadas antes de renomear uma demanda, sem mover arquivos físicos.
-const pinLegacyStorageDirs = (baseDir, oldDemanda) => {
+// Monta atualização atômica ($set + arrayFilters) para fixar storageDir só nos anexos legados sem reescrever o array.
+const buildLegacyStorageDirPinUpdate = (baseDir, oldDemanda) => {
     if (!oldDemanda || !Array.isArray(oldDemanda.evidences) || oldDemanda.evidences.length === 0) {
         return null;
     }
 
-    const hasUnpinned = oldDemanda.evidences.some((ev) => ev && !ev.storageDir);
-    if (!hasUnpinned) return null;
-
     const stableDir = stableEvidenceDirName(oldDemanda);
     const legacyDir = legacyFriendlyEvidenceDirName(oldDemanda);
+    const idsByDir = new Map();
 
-    return oldDemanda.evidences.map((ev) => {
-        if (!ev || ev.storageDir) return ev;
+    for (const ev of oldDemanda.evidences) {
+        if (!ev || !ev._id || ev.storageDir) continue;
 
         let resolvedDir = null;
         if (baseDir && ev.filename) {
@@ -126,15 +124,34 @@ const pinLegacyStorageDirs = (baseDir, oldDemanda) => {
         }
 
         const storageDir = resolvedDir || legacyDir || stableDir;
-        return storageDir ? { ...ev, storageDir } : ev;
-    });
+        if (!storageDir) continue;
+        if (!idsByDir.has(storageDir)) idsByDir.set(storageDir, []);
+        idsByDir.get(storageDir).push(ev._id);
+    }
+
+    if (idsByDir.size === 0) return null;
+
+    const setFields = {};
+    const arrayFilters = [];
+    let index = 0;
+    for (const [storageDir, evidenceIds] of idsByDir.entries()) {
+        const alias = `legacyEv${index}`;
+        index += 1;
+        setFields[`evidences.$[${alias}].storageDir`] = storageDir;
+        arrayFilters.push({
+            [`${alias}._id`]: { $in: evidenceIds },
+            [`${alias}.storageDir`]: { $in: [null, ''] },
+        });
+    }
+
+    return { setFields, arrayFilters };
 };
 
 module.exports = {
+    buildLegacyStorageDirPinUpdate,
     candidateEvidenceDirsForDemanda,
     isSafeSegment,
     legacyFriendlyEvidenceDirName,
-    pinLegacyStorageDirs,
     resolveEvidenceDirForRead,
     resolveEvidenceFile,
     resolveEvidenceSubdir,
