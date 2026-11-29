@@ -8,11 +8,13 @@ O **TestFlow** é uma plataforma completa e containerizada para gerenciamento de
 
 ## 🚀 Funcionalidades
 *   **Gestão de Projetos e Demandas**: Controle total do ciclo de vida, agrupando funcionalidades em níveis lógicos e organizados.
-*   **Evidências Inteligentes**: Upload múltiplo simultâneo, visualização em galeria integrada e separação sistêmica entre testes.
-*   **Deep Clone**: Duplicação imediata e profunda de projetos para cenários de teste de regressão versão-a-versão.
-*   **Segurança e RBAC**: Autenticação restrita JWT. Diferenciação lógica estrita entre Administradores (Gestor Total) e Analistas (Executores operacionais). *Admins só podem ser criados por admins.*
-*   **Auditoria Transparente**: Painel silencioso interativo para administradores rastrearem quem criou, apagou ou editou cada campo do software em tempo real (Comparação de Diff).
-*   **Infraestrutura Otimizada**: Reversa por Nginx estritamente tipado e MongoDB persistindo relatórios locais e artefatos de mídia.
+*   **Evidências**: Envio de vários arquivos de uma vez (até 50 MB cada, em 14 tipos permitidos), pré-visualização no navegador e uma pasta por demanda no servidor.
+*   **Duplicação**: Cópia de projetos com suas demandas e cenários (sem as evidências), útil para o teste de regressão de uma nova versão; demandas e cenários também podem ser duplicados.
+*   **Perfis de acesso**: Autenticação por JWT e três perfis: Administradores, Analistas e Visualizadores (só leitura). *Administradores só são criados e editados por administradores.*
+*   **Auditoria**: Painel para administradores consultarem quem criou, editou ou excluiu projetos, demandas, cenários e usuários, com a comparação do antes e do depois.
+*   **Infraestrutura**: Nginx como proxy reverso, MongoDB para os dados e um volume para os arquivos de evidência.
+
+Este README descreve apenas o que a versão atual entrega. Funcionalidades planejadas só entram aqui depois de entregues.
 
 Consulte o histórico de versões em [CHANGELOG.md](https://github.com/JoaoVictor-M/testflow/blob/main/CHANGELOG.md).
 
@@ -69,11 +71,25 @@ e só a partir de um hash bcrypt (custo 10 ou mais) que você fornece. Antes do 
 
 Instalações que já têm dados não mudam: o seed não roda de novo.
 
+### Chave JWT, migração e rotação
+
+O backend exige `JWT_SECRET` no `.env` (ou no ambiente do container) com pelo menos 32 bytes. Sem uma chave válida, o serviço não inicia e registra o erro de configuração sem expor valores. Gere uma chave forte antes de subir:
+
+```bash
+openssl rand -hex 32
+```
+
+Grave o resultado no `.env` como `JWT_SECRET=<chave-gerada>`.
+
+- **Migração de instalações existentes:** se o `.env` anterior não definia `JWT_SECRET`, defina uma chave nova antes de subir a versão atualizada.
+- **Rotação da chave:** para rotacionar `JWT_SECRET`, atualize o valor no `.env` e reinicie a aplicação (`docker compose up -d`).
+- **Efeito em sessões existentes:** ao migrar ou rotacionar `JWT_SECRET`, todos os tokens emitidos com a chave anterior deixam de ser aceitos imediatamente; usuários conectados precisarão fazer login novamente. Nenhum dado do banco ou de evidências é afetado.
+
 ---
 
 ## 🔄 Como Atualizar o Sistema
 
-Quando uma nova versão estiver disponível, execute os comandos abaixo dentro da pasta do projeto:
+Quando uma nova versão estiver disponível, verifique se `JWT_SECRET` já está definido no `.env` (veja **Chave JWT, migração e rotação** acima) e execute os comandos abaixo dentro da pasta do projeto:
 ```bash
 docker compose down
 docker rmi ghcr.io/joaovictor-m/testflow-backend:latest ghcr.io/joaovictor-m/testflow-frontend:latest ghcr.io/joaovictor-m/testflow-nginx:latest 2>/dev/null

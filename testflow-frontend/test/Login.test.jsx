@@ -5,9 +5,9 @@ import { describe, expect, test, vi } from 'vitest';
 import { AuthContext } from '../src/context/AuthContext';
 import Login from '../src/pages/Login';
 
-function renderLogin(login) {
+function renderLogin(login, extraContext = {}) {
     render(
-        <AuthContext.Provider value={{ login }}>
+        <AuthContext.Provider value={{ login, ...extraContext }}>
             <MemoryRouter initialEntries={['/login']}>
                 <Routes>
                     <Route path="/login" element={<Login />} />
@@ -63,5 +63,18 @@ describe('tela de login', () => {
         await userEvent.setup().click(screen.getByRole('button', { name: 'Esqueci minha senha' }));
 
         expect(await screen.findByText('Recuperar senha')).toBeInTheDocument();
+    });
+
+    test('exibe aviso de sessão expirada e o limpa ao enviar novo login', async () => {
+        const login = vi.fn().mockResolvedValue(true);
+        const clearSessionNotice = vi.fn();
+        renderLogin(login, {
+            sessionNotice: 'Sua sessão expirou. Faça login novamente.',
+            clearSessionNotice,
+        });
+
+        expect(screen.getByRole('alert')).toHaveTextContent('Sua sessão expirou. Faça login novamente.');
+        await fillAndSubmit(userEvent.setup(), 'senha-correta');
+        expect(clearSessionNotice).toHaveBeenCalledOnce();
     });
 });

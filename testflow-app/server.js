@@ -1,3 +1,16 @@
+const { logger } = require('./utils/logger');
+const { getJwtSecret } = require('./config/jwt');
+
+try {
+    getJwtSecret();
+} catch (error) {
+    if (require.main === module) {
+        logger.error(error.message, { code: error.code });
+        process.exit(1);
+    }
+    throw error;
+}
+
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
@@ -20,13 +33,11 @@ const fs = require('fs');
 const path = require('path');
 const { logAudit } = require('./services/auditService');
 const AuditLog = require('./models/AuditLog');
-const { logger } = require('./utils/logger');
 const { resolveEvidenceFile } = require('./utils/evidencePath');
 const requestLogger = require('./middleware/requestLogger');
 const { diagnosticError, respondUploadFailure } = require('./utils/diagnostics');
 const uploadDiagnostics = require('./middleware/uploadDiagnostics');
 const { isDatabaseReady } = require('./services/healthService');
-require('dotenv').config({ quiet: true }); // o aviso do dotenv não é JSON
 
 const cleanAuditData = (doc) => {
     if (!doc) return doc;
@@ -35,11 +46,10 @@ const cleanAuditData = (doc) => {
     delete clone.__v;
     delete clone.resetPasswordToken;
     delete clone.resetPasswordExpires;
+    delete clone.sessionVersion;
     delete clone.evidences; // Optional, can save DB space
     return clone;
 };
-
-const JWT_SECRET = process.env.JWT_SECRET || 'testflow_secret_key_12345';
 
 const ALLOWLIST_PATH = path.join(__dirname, 'config', 'allowlist.json');
 
@@ -208,9 +218,10 @@ app.post('/api/auth/login', async (req, res) => {
             userId: user._id,
             username: user.username,
             name: user.name, // Add name to token
-            role: user.role
+            role: user.role,
+            sessionVersion: user.sessionVersion ?? 0
         };
-        const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '8h' });
+        const token = jwt.sign(payload, getJwtSecret(), { expiresIn: '8h', algorithm: 'HS256' });
 
         res.json({ token, user: { username: user.username, name: user.name, role: user.role } });
     } catch (error) {
@@ -218,45 +229,72 @@ app.post('/api/auth/login', async (req, res) => {
     }
 });
 
-app.post('/api/auth/forgot-password', async (req, res) => {
+app.post('/api/auth/logout', authMiddleware, async (req, res) => {
     try {
-        const { username, email } = req.body;
-        const user = await User.findOne({ username, email });
-
-        // Verificação explícita solicitada pelo usuário
-        if (!user) {
-            return res.status(400).json({ message: 'Usuário ou email incorretos.' });
-        }
-
-        // Generate token
-        const token = crypto.randomBytes(20).toString('hex');
-
-        // Hash token to save in DB
-        user.resetPasswordToken = crypto.createHash('sha256').update(token).digest('hex');
-        user.resetPasswordExpires = Date.now() + 3600000; // 1 hour
-
-        await user.save();
-
-        // Send email with unhashed token
-        // In production, this should be the frontend URL
-        const frontendUrl = process.env.FRONTEND_URL || 'http://localhost/testflow';
-        const resetLink = `${frontendUrl}/reset-password/${token}`;
-
-        sendResetPasswordEmail(email, user.name, resetLink)
-            .catch(err => logger.error('Erro ao enviar email de reset', { err }));
-
-        res.status(200).json({ message: 'Se os dados estiverem corretos, um email de recuperação será enviado.' });
-    } catch (error) {
-        res.status(500).json({ message: error.message });
+        await User.updateOne(
+            { _id: req.user.userId },
+            { $inc: { sessionVersion: 1 } }
+        );
+        res.status(200).json({ message: 'Sessão encerrada com sucesso.' });
+    } catch {
+        res.status(500).json({ message: 'Erro ao encerrar sessão.' });
     }
 });
 
-app.get('/api/auth/validate-reset-token/:token', async (req, res) => {
+const bcrypt = require('bcryptjs');
+const {
+    forgotPasswordLimiter,
+    validateResetTokenLimiter,
+    resetPasswordLimiter
+} = require('./middleware/recoveryRateLimit');
+
+const GENERIC_RECOVERY_MESSAGE = 'Se os dados estiverem corretos, um email de recuperação será enviado.';
+
+app.post('/api/auth/forgot-password', forgotPasswordLimiter, async (req, res) => {
+    try {
+        const rawUsername = req.body?.username;
+        const rawEmail = req.body?.email;
+        if (typeof rawUsername !== 'string' || typeof rawEmail !== 'string') {
+            return res.status(400).json({ message: 'Usuário e email são obrigatórios.' });
+        }
+
+        const username = rawUsername.trim();
+        const email = rawEmail.trim().toLowerCase();
+        if (!username || !email) {
+            return res.status(400).json({ message: 'Usuário e email são obrigatórios.' });
+        }
+
+        const user = await User.findOne({ username, email });
+
+        if (user) {
+            const token = crypto.randomBytes(32).toString('hex');
+            user.resetPasswordToken = crypto.createHash('sha256').update(token).digest('hex');
+            user.resetPasswordExpires = Date.now() + 3600000; // 1 hour
+
+            await user.save();
+
+            const frontendUrl = process.env.FRONTEND_URL || 'http://localhost/testflow';
+            const resetLink = `${frontendUrl}/reset-password/${token}`;
+
+            sendResetPasswordEmail(user.email, user.name, resetLink)
+                .catch(err => logger.error('Erro ao enviar email de reset', { err }));
+        }
+
+        res.status(200).json({ message: GENERIC_RECOVERY_MESSAGE });
+    } catch {
+        res.status(500).json({ message: 'Erro ao processar solicitação.' });
+    }
+});
+
+app.get('/api/auth/validate-reset-token/:token', validateResetTokenLimiter, async (req, res) => {
     try {
         const { token } = req.params;
+        if (typeof token !== 'string' || !token.trim()) {
+            return res.status(400).json({ message: 'Token inválido ou expirado' });
+        }
 
         // Hash token to compare with DB
-        const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
+        const hashedToken = crypto.createHash('sha256').update(token.trim()).digest('hex');
 
         const user = await User.findOne({
             resetPasswordToken: hashedToken,
@@ -273,36 +311,48 @@ app.get('/api/auth/validate-reset-token/:token', async (req, res) => {
             name: user.name,
             username: user.username
         });
-    } catch (error) {
-        res.status(500).json({ message: error.message });
+    } catch {
+        res.status(500).json({ message: 'Erro ao validar token.' });
     }
 });
 
-app.post('/api/auth/reset-password', async (req, res) => {
+app.post('/api/auth/reset-password', resetPasswordLimiter, async (req, res) => {
     try {
-        const { token, newPassword } = req.body;
+        const { token, newPassword } = req.body || {};
+        if (typeof token !== 'string' || !token.trim() || typeof newPassword !== 'string' || !newPassword) {
+            return res.status(400).json({ message: 'Token e nova senha são obrigatórios.' });
+        }
 
         // Hash token to compare with DB
-        const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
+        const hashedToken = crypto.createHash('sha256').update(token.trim()).digest('hex');
+        const salt = await bcrypt.genSalt(10);
+        const hashedPassword = await bcrypt.hash(newPassword, salt);
 
-        const user = await User.findOne({
-            resetPasswordToken: hashedToken,
-            resetPasswordExpires: { $gt: Date.now() }
-        });
+        const user = await User.findOneAndUpdate(
+            {
+                resetPasswordToken: hashedToken,
+                resetPasswordExpires: { $gt: Date.now() }
+            },
+            {
+                $set: {
+                    password: hashedPassword,
+                    resetPasswordToken: null,
+                    resetPasswordExpires: null
+                },
+                $inc: {
+                    sessionVersion: 1
+                }
+            },
+            { new: true }
+        );
 
         if (!user) {
             return res.status(400).json({ message: 'Token inválido ou expirado' });
         }
 
-        user.password = newPassword; // Will be hashed by pre-save hook
-        user.resetPasswordToken = null;
-        user.resetPasswordExpires = null;
-
-        await user.save();
-
         res.status(200).json({ message: 'Senha alterada com sucesso' });
-    } catch (error) {
-        res.status(500).json({ message: error.message });
+    } catch {
+        res.status(500).json({ message: 'Erro ao redefinir senha.' });
     }
 });
 
@@ -410,7 +460,7 @@ app.post('/api/users/generate-username', authMiddleware, async (req, res) => {
 
 app.get('/api/users/all', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
     try {
-        const users = await User.find({}, '-password').sort({ username: 1 }).lean();
+        const users = await User.find({}, '-password -sessionVersion -resetPasswordToken -resetPasswordExpires').sort({ username: 1 }).lean();
         res.json(users);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -420,7 +470,7 @@ app.get('/api/users/all', authMiddleware, roleMiddleware(['admin', 'analyst']), 
 
 app.get('/api/users', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
     try {
-        const users = await User.find({ username: { $ne: 'admin' } }, '-password').sort({ username: 1 }).lean();
+        const users = await User.find({ username: { $ne: 'admin' } }, '-password -sessionVersion -resetPasswordToken -resetPasswordExpires').sort({ username: 1 }).lean();
         res.json(users);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -448,18 +498,26 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), 
             return res.status(403).json({ message: 'QAs não podem promover usuários a Administrador.' });
         }
 
+        const roleChanged = Boolean(role && role !== user.role);
+        const passwordChanged = typeof password === 'string' && password.trim() !== '';
+
         if (name) user.name = name;
         if (username) user.username = username;
         if (role) user.role = role;
-        if (password && password.trim() !== '') {
+        if (passwordChanged) {
             user.password = password;
+            user.resetPasswordToken = null;
+            user.resetPasswordExpires = null;
+        }
+        if (roleChanged || passwordChanged) {
+            user.sessionVersion = (user.sessionVersion ?? 0) + 1;
         }
 
         await user.save();
 
         const newLean = await User.findById(user._id).lean();
         let summary = `Perfil do usuário modificado.`;
-        if (password && password.trim() !== '') {
+        if (passwordChanged) {
             summary = `Senha do usuário redefinida.`;
         }
 
@@ -724,17 +782,15 @@ app.put('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
 
 app.delete('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
     try {
-        const projectId = req.params.id;
-        const project = await Project.findById(projectId);
-        if (!project) {
+        const { executeProjectCascadeDeletion } = require('./services/cascadeDeletionService');
+        const result = await executeProjectCascadeDeletion({
+            projectId: req.params.id,
+            userId: req.user.userId,
+            evidenceBaseDir: getBaseEvidenceDir()
+        });
+        if (result.notFound) {
             return res.status(404).json({ message: 'Projeto não encontrado' });
         }
-        const demandas = await Demanda.find({ project: projectId }).lean();
-        const demandaIds = demandas.map(d => d._id);
-        await Scenario.deleteMany({ demanda: { $in: demandaIds } });
-        await Demanda.deleteMany({ project: projectId });
-        const deletedProject = await Project.findByIdAndDelete(projectId).lean();
-        await logAudit('DELETE', 'Project', projectId, req.user.userId, { old: cleanAuditData(deletedProject) });
         res.status(200).json({ message: 'Projeto e todos os seus dados (demandas e cenários) deletados.' });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -903,14 +959,15 @@ app.put('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
 });
 app.delete('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
     try {
-        const demandaId = req.params.id;
-        const demanda = await Demanda.findById(demandaId);
-        if (!demanda) {
+        const { executeDemandaCascadeDeletion } = require('./services/cascadeDeletionService');
+        const result = await executeDemandaCascadeDeletion({
+            demandaId: req.params.id,
+            userId: req.user.userId,
+            evidenceBaseDir: getBaseEvidenceDir()
+        });
+        if (result.notFound) {
             return res.status(404).json({ message: 'Demanda não encontrada' });
         }
-        await Scenario.deleteMany({ demanda: demandaId });
-        const deletedDemanda = await Demanda.findByIdAndDelete(demandaId).lean();
-        await logAudit('DELETE', 'Demanda', demandaId, req.user.userId, { old: cleanAuditData(deletedDemanda) });
         res.status(200).json({ message: 'Demanda e todos os seus cenários deletados.' });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -950,7 +1007,7 @@ app.get('/api/scenarios', authMiddleware, async (req, res) => {
             return res.status(400).json({ message: 'O demandaId é inválido' });
         }
         const demandaObjId = new mongoose.Types.ObjectId(demandaId);
-        const scenarios = await Scenario.find({ demanda: demandaObjId }).lean();
+        const scenarios = await Scenario.find({ demanda: demandaObjId }).sort({ createdAt: 1, _id: 1 }).lean();
         res.status(200).json(scenarios);
     } catch (error) {
         logger.error('Erro na rota GET /api/scenarios', { err: error });
@@ -1602,6 +1659,7 @@ app.use((err, req, res, next) => {
 
 // Conecta ao MongoDB e abre a porta; os testes importam só o app e controlam a conexão.
 const start = () => {
+    getJwtSecret();
     mongoose.connect(MONGO_URI)
         .then(() => logger.info('Conexão com o MongoDB estabelecida'))
         .catch((error) => logger.error('Erro ao conectar no MongoDB', { err: error }));

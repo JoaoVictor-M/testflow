@@ -7,6 +7,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e es
 ## [Unreleased]
 
 ### Adicionado
+- Pipeline de release na `main`, com build limpo, Trivy, SBOMs, imagens assinadas no GHCR e recusa de versões já publicadas.
 - Arquivo `VERSION`, `CHANGELOG.md` e guia de desenvolvimento em `docs/desenvolvimento.md`.
 - Script único `scripts/check.sh` com verificações de qualidade, testes, entradas de build, segredos, SAST, SCA, IaC, imagem e integração em contêineres fixados por digest.
 - Ambiente de desenvolvimento containerizado (`docker-compose.dev.yml` e `scripts/dev.sh`) isolado da pilha de produção, com recarga automática e ativação dos git hooks.
@@ -18,6 +19,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e es
 - Documentação de entradas reproduzíveis de build em `docs/build-inputs.md`.
 
 ### Alterado
+- Configuração única e validada de `JWT_SECRET` no startup do backend (mínimo de 32 bytes via ambiente ou `.env`), sem valor padrão em código, com documentação de provisionamento e rotação.
 - Imagens Docker de backend, frontend e Nginx refatoradas com estágios `dev`/`prod`, execução sem root e digests fixados.
 - Inicialização de administrador via hash bcrypt fornecido por ambiente (`TESTFLOW_ADMIN_PASSWORD_HASH`), sem credenciais padrão no repositório.
 - Configuração de origem pública do Nginx (`NGINX_PUBLIC_ORIGIN` / `FRONTEND_URL`) e preparação automática de permissões de evidências no Compose.

@@ -8,18 +8,33 @@ process.env.JWT_SECRET = jwtSecret;
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const request = require('supertest');
+const User = require('../models/User');
 const { app } = require('../server');
 const { logger } = require('../utils/logger');
 const { connectTo, dropAndDisconnect } = require('./support/database');
-
-const analystToken = () => jwt.sign({ userId: new mongoose.Types.ObjectId(), role: 'analyst' }, jwtSecret);
 
 // O Mongoose converte um objeto com `_id` num ObjectId, então o corpo pode levar um sourceId que
 // passa na consulta, mas não é uma string de id, e que carrega o que mais o cliente quiser enviar.
 const objectCastAsId = (id) => ({ _id: id, extra: 'segredo-1234' });
 
 describe('log da duplicação', () => {
-    before(() => connectTo('testflow-test-clone-log'));
+    let token;
+
+    before(async () => {
+        await connectTo('testflow-test-clone-log');
+        const analyst = await User.create({
+            name: 'Analista Clone',
+            username: 'analista.clone',
+            email: 'analista.clone@example.test',
+            password: randomBytes(16).toString('hex'),
+            role: 'analyst'
+        });
+        token = jwt.sign(
+            { userId: analyst._id, role: analyst.role, sessionVersion: 0 },
+            jwtSecret,
+            { algorithm: 'HS256' }
+        );
+    });
     after(dropAndDisconnect);
     afterEach(() => mock.restoreAll());
 
@@ -30,7 +45,7 @@ describe('log da duplicação', () => {
         const valid = new mongoose.Types.ObjectId().toString();
 
         for (const sourceId of [objectCastAsId(valid), valid]) {
-            await request(app).post('/api/projects').set('Authorization', `Bearer ${analystToken()}`)
+            await request(app).post('/api/projects').set('Authorization', `Bearer ${token}`)
                 .send({ title: 'Copia', sourceId });
         }
 
@@ -46,7 +61,7 @@ describe('log da duplicação', () => {
         const valid = new mongoose.Types.ObjectId().toString();
 
         for (const sourceId of [objectCastAsId(valid), valid]) {
-            await request(app).post('/api/demandas').set('Authorization', `Bearer ${analystToken()}`)
+            await request(app).post('/api/demandas').set('Authorization', `Bearer ${token}`)
                 .send({ demandaId: 'D-1', nome: 'Copia', project: new mongoose.Types.ObjectId(), sourceId });
         }
 
