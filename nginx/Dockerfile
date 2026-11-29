@@ -7,6 +7,7 @@ RUN apk upgrade --no-cache && \
     chown -R nginx:nginx /var/cache/nginx
 
 # Copy templates and entrypoint
+COPY security-headers.conf /etc/nginx/security-headers.conf
 COPY nginx-http.conf.template /etc/nginx/nginx-http.conf.template
 COPY nginx-ssl.conf.template /etc/nginx/nginx-ssl.conf.template
 COPY entrypoint.sh /etc/nginx/entrypoint.sh
