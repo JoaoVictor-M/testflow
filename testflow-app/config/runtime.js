@@ -10,7 +10,9 @@ const DEFAULT_MONGO_SERVER_SELECTION_TIMEOUT_MS = 5000;
 const DEFAULT_MONGO_SOCKET_TIMEOUT_MS = 30000;
 const DEFAULT_MONGO_QUERY_MAX_TIME_MS = 10000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10000;
-const DEFAULT_API_LIST_MAX_LIMIT = 1000;
+const SHUTDOWN_GRACE_MARGIN_MS = 2000;
+const BACKEND_STOP_GRACE_PERIOD_MS = 15000;
+const MAX_SHUTDOWN_TIMEOUT_MS = BACKEND_STOP_GRACE_PERIOD_MS - SHUTDOWN_GRACE_MARGIN_MS - 1000;
 const DEFAULT_AUDIT_MAX_LIMIT = 100;
 const VALID_AUTH_POLICIES = new Set(['', 'required', 'legacy-no-auth']);
 const MONGO_DATABASE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -318,12 +320,6 @@ const getQueryLimits = (env = process.env) => ({
         min: 500,
         max: 60000,
     }),
-    apiListMaxLimit: parseBoundedInt(env.API_LIST_MAX_LIMIT, {
-        label: 'API_LIST_MAX_LIMIT',
-        fallback: DEFAULT_API_LIST_MAX_LIMIT,
-        min: 1,
-        max: 5000,
-    }),
     auditMaxLimit: parseBoundedInt(env.AUDIT_MAX_LIMIT, {
         label: 'AUDIT_MAX_LIMIT',
         fallback: DEFAULT_AUDIT_MAX_LIMIT,
@@ -376,7 +372,7 @@ const getRuntimeConfig = (env = process.env, { cpuCount = os.cpus().length } = {
             label: 'SHUTDOWN_TIMEOUT_MS',
             fallback: DEFAULT_SHUTDOWN_TIMEOUT_MS,
             min: 1000,
-            max: 60000,
+            max: MAX_SHUTDOWN_TIMEOUT_MS,
         }),
         ...queryLimits,
         ...httpOrigins,
@@ -387,6 +383,9 @@ module.exports = {
     DEFAULT_PORT,
     DEFAULT_MONGO_URI,
     DEFAULT_FRONTEND_URL,
+    SHUTDOWN_GRACE_MARGIN_MS,
+    BACKEND_STOP_GRACE_PERIOD_MS,
+    MAX_SHUTDOWN_TIMEOUT_MS,
     parsePort,
     parseBoundedInt,
     parseAllowedMongoHosts,

@@ -6,7 +6,13 @@ const { randomBytes } = require('node:crypto');
 process.env.JWT_SECRET = randomBytes(32).toString('hex');
 
 const request = require('supertest');
-const { getRuntimeConfig, getQueryLimits } = require('../config/runtime');
+const {
+    BACKEND_STOP_GRACE_PERIOD_MS,
+    MAX_SHUTDOWN_TIMEOUT_MS,
+    SHUTDOWN_GRACE_MARGIN_MS,
+    getRuntimeConfig,
+    getQueryLimits,
+} = require('../config/runtime');
 const { isDraining, setDraining, isReady } = require('../services/healthService');
 const { connectWithRetry, createGracefulShutdown } = require('../services/lifecycle');
 const { app } = require('../server');
@@ -32,8 +38,11 @@ describe('limites operacionais em config/runtime', () => {
         assert.equal(config.mongoSocketTimeoutMs, 30000);
         assert.equal(config.mongoQueryMaxTimeMs, 10000);
         assert.equal(config.shutdownTimeoutMs, 10000);
-        assert.equal(config.apiListMaxLimit, 1000);
         assert.equal(config.auditMaxLimit, 100);
+        assert.ok(
+            config.shutdownTimeoutMs + SHUTDOWN_GRACE_MARGIN_MS < BACKEND_STOP_GRACE_PERIOD_MS,
+            'drain padrão + margem do mestre deve caber no stop_grace_period do Compose'
+        );
     });
 
     test('respeita 1 núcleo quando a máquina tem apenas 1 CPU', () => {
@@ -49,8 +58,7 @@ describe('limites operacionais em config/runtime', () => {
             MONGO_SERVER_SELECTION_TIMEOUT_MS: '3000',
             MONGO_SOCKET_TIMEOUT_MS: '15000',
             MONGO_QUERY_MAX_TIME_MS: '5000',
-            SHUTDOWN_TIMEOUT_MS: '8000',
-            API_LIST_MAX_LIMIT: '500',
+            SHUTDOWN_TIMEOUT_MS: String(MAX_SHUTDOWN_TIMEOUT_MS),
             AUDIT_MAX_LIMIT: '50',
         }, { cpuCount: 16 });
 
@@ -59,9 +67,12 @@ describe('limites operacionais em config/runtime', () => {
         assert.equal(config.mongoServerSelectionTimeoutMs, 3000);
         assert.equal(config.mongoSocketTimeoutMs, 15000);
         assert.equal(config.mongoQueryMaxTimeMs, 5000);
-        assert.equal(config.shutdownTimeoutMs, 8000);
-        assert.equal(config.apiListMaxLimit, 500);
+        assert.equal(config.shutdownTimeoutMs, MAX_SHUTDOWN_TIMEOUT_MS);
         assert.equal(config.auditMaxLimit, 50);
+        assert.ok(
+            config.shutdownTimeoutMs + SHUTDOWN_GRACE_MARGIN_MS < BACKEND_STOP_GRACE_PERIOD_MS,
+            'drain máximo + margem do mestre deve caber no stop_grace_period do Compose'
+        );
     });
 
     for (const [key, badValue] of [
@@ -74,8 +85,8 @@ describe('limites operacionais em config/runtime', () => {
         ['MONGO_SOCKET_TIMEOUT_MS', '500'],
         ['MONGO_QUERY_MAX_TIME_MS', '100'],
         ['SHUTDOWN_TIMEOUT_MS', '200'],
-        ['API_LIST_MAX_LIMIT', '0'],
-        ['API_LIST_MAX_LIMIT', '5001'],
+        ['SHUTDOWN_TIMEOUT_MS', String(MAX_SHUTDOWN_TIMEOUT_MS + 1)],
+        ['SHUTDOWN_TIMEOUT_MS', '60000'],
         ['AUDIT_MAX_LIMIT', '0'],
         ['AUDIT_MAX_LIMIT', '501'],
     ]) {
@@ -88,9 +99,8 @@ describe('limites operacionais em config/runtime', () => {
     }
 
     test('getQueryLimits retorna limites sem exigir credenciais do MongoDB', () => {
-        const limits = getQueryLimits({ API_LIST_MAX_LIMIT: '250', AUDIT_MAX_LIMIT: '40', MONGO_QUERY_MAX_TIME_MS: '4000' });
+        const limits = getQueryLimits({ AUDIT_MAX_LIMIT: '40', MONGO_QUERY_MAX_TIME_MS: '4000' });
         assert.deepEqual(limits, {
-            apiListMaxLimit: 250,
             auditMaxLimit: 40,
             mongoQueryMaxTimeMs: 4000,
         });

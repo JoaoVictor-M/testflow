@@ -1,8 +1,9 @@
+const { SHUTDOWN_GRACE_MARGIN_MS } = require('../config/runtime');
+
 const DEFAULT_RESTART_BASE_DELAY_MS = 500;
 const DEFAULT_RESTART_MAX_DELAY_MS = 5000;
 const DEFAULT_MAX_CRASH_RESTARTS = 5;
 const DEFAULT_CRASH_WINDOW_MS = 30000;
-const SHUTDOWN_GRACE_MARGIN_MS = 2000;
 
 const createClusterManager = ({
     cluster,

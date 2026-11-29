@@ -9,6 +9,10 @@ const request = require('supertest');
 const { app } = require('../server');
 const User = require('../models/User');
 const Project = require('../models/Project');
+const Tag = require('../models/Tag');
+const Responsavel = require('../models/Responsavel');
+const Version = require('../models/Version');
+const Server = require('../models/Server');
 const Demanda = require('../models/Demanda');
 const Scenario = require('../models/Scenario');
 const AuditLog = require('../models/AuditLog');
@@ -81,6 +85,11 @@ describe('limites de consulta em listagens e auditoria', () => {
             { title: 'Cenário 3', description: 'Desc 3', steps: ['Passo 1'], expectedResult: 'OK', demanda: demanda._id },
         ]);
 
+        await Tag.insertMany([{ name: 'tag-1' }, { name: 'tag-2' }, { name: 'tag-3' }]);
+        await Responsavel.insertMany([{ name: 'resp-1' }, { name: 'resp-2' }, { name: 'resp-3' }]);
+        await Version.insertMany([{ name: 'v1' }, { name: 'v2' }, { name: 'v3' }]);
+        await Server.insertMany([{ name: 'srv-1' }, { name: 'srv-2' }, { name: 'srv-3' }]);
+
         const auditDocs = Array.from({ length: 105 }, (_, index) => ({
             action: 'CREATE',
             entity: 'Project',
@@ -105,26 +114,35 @@ describe('limites de consulta em listagens e auditoria', () => {
         assert.equal(res.body.pages, 2);
     });
 
-    test('listagens de projetos, demandas e cenários preservam array e aplicam limite solicitado', async () => {
+    test('listagens e catálogos lidos inteiros pelo front retornam todos os registros sem truncar', async () => {
         const projectsRes = await request(app)
             .get('/api/projects?limit=2')
             .set('Authorization', `Bearer ${adminToken}`);
         assert.equal(projectsRes.status, 200);
         assert.equal(Array.isArray(projectsRes.body), true);
-        assert.equal(projectsRes.body.length, 2);
+        assert.equal(projectsRes.body.length, 3);
 
         const demandasRes = await request(app)
             .get(`/api/demandas?projectId=${project._id}&limit=2`)
             .set('Authorization', `Bearer ${adminToken}`);
         assert.equal(demandasRes.status, 200);
         assert.equal(Array.isArray(demandasRes.body), true);
-        assert.equal(demandasRes.body.length, 2);
+        assert.equal(demandasRes.body.length, 3);
 
         const scenariosRes = await request(app)
             .get(`/api/scenarios?demandaId=${demanda._id}&limit=2`)
             .set('Authorization', `Bearer ${adminToken}`);
         assert.equal(scenariosRes.status, 200);
         assert.equal(Array.isArray(scenariosRes.body), true);
-        assert.equal(scenariosRes.body.length, 2);
+        assert.equal(scenariosRes.body.length, 3);
+
+        for (const catalogPath of ['/api/tags', '/api/responsaveis', '/api/versions', '/api/servers']) {
+            const catalogRes = await request(app)
+                .get(`${catalogPath}?limit=2`)
+                .set('Authorization', `Bearer ${adminToken}`);
+            assert.equal(catalogRes.status, 200, `${catalogPath} deve responder 200`);
+            assert.equal(Array.isArray(catalogRes.body), true, `${catalogPath} deve retornar array`);
+            assert.equal(catalogRes.body.length, 3, `${catalogPath} não deve truncar itens`);
+        }
     });
 });

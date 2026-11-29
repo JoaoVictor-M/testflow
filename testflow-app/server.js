@@ -66,12 +66,6 @@ const EMAIL_TAKEN_MESSAGE = 'Este endereço de email já está cadastrado.';
 const DEFAULT_ALLOWLIST_PATH = path.join(__dirname, 'config', 'allowlist.json');
 const ALLOWLIST_PATH = process.env.ALLOWLIST_PATH ? path.resolve(process.env.ALLOWLIST_PATH) : DEFAULT_ALLOWLIST_PATH;
 
-const resolveListLimit = (rawLimit, maxLimit = queryLimits.apiListMaxLimit) => {
-    const parsed = Number.parseInt(rawLimit, 10);
-    if (!Number.isFinite(parsed) || parsed < 1) return maxLimit;
-    return Math.min(parsed, maxLimit);
-};
-
 const readAllowlist = async () => {
     for (const candidate of [ALLOWLIST_PATH, DEFAULT_ALLOWLIST_PATH]) {
         try {
@@ -613,13 +607,11 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (
 
 app.get('/api/projects', authMiddleware, async (req, res) => {
     try {
-        const limit = resolveListLimit(req.query.limit);
         const projects = await Project.find({})
             .populate('tags')
             .populate('responsaveis')
             .populate('versions')
             .populate('servers')
-            .limit(limit)
             .maxTimeMS(queryLimits.mongoQueryMaxTimeMs)
             .lean();
         res.status(200).json(projects);
@@ -765,7 +757,7 @@ app.delete('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analys
 
 app.get('/api/tags', async (req, res) => {
     try {
-        const tags = await Tag.find({}).sort({ name: 1 }).limit(resolveListLimit(req.query.limit)).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
+        const tags = await Tag.find({}).sort({ name: 1 }).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
         res.status(200).json(tags);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -775,7 +767,7 @@ app.get('/api/tags', async (req, res) => {
 
 app.get('/api/responsaveis', authMiddleware, async (req, res) => {
     try {
-        const responsaveis = await Responsavel.find({}).sort({ name: 1 }).limit(resolveListLimit(req.query.limit)).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
+        const responsaveis = await Responsavel.find({}).sort({ name: 1 }).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
         res.status(200).json(responsaveis);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -784,7 +776,7 @@ app.get('/api/responsaveis', authMiddleware, async (req, res) => {
 
 app.get('/api/versions', async (req, res) => {
     try {
-        const items = await Version.find({}).sort({ name: 1 }).limit(resolveListLimit(req.query.limit)).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
+        const items = await Version.find({}).sort({ name: 1 }).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
         res.status(200).json(items);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -793,7 +785,7 @@ app.get('/api/versions', async (req, res) => {
 
 app.get('/api/servers', async (req, res) => {
     try {
-        const items = await Server.find({}).sort({ name: 1 }).limit(resolveListLimit(req.query.limit)).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
+        const items = await Server.find({}).sort({ name: 1 }).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
         res.status(200).json(items);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -890,7 +882,6 @@ app.get('/api/demandas', authMiddleware, async (req, res) => {
         }
         const demandas = await Demanda.find({ project: projectId })
             .populate('responsaveis')
-            .limit(resolveListLimit(req.query.limit))
             .maxTimeMS(queryLimits.mongoQueryMaxTimeMs)
             .lean();
         res.status(200).json(demandas);
@@ -974,7 +965,6 @@ app.get('/api/scenarios', authMiddleware, async (req, res) => {
         const demandaObjId = new mongoose.Types.ObjectId(demandaId);
         const scenarios = await Scenario.find({ demanda: demandaObjId })
             .sort({ createdAt: 1, _id: 1 })
-            .limit(resolveListLimit(req.query.limit))
             .maxTimeMS(queryLimits.mongoQueryMaxTimeMs)
             .lean();
         res.status(200).json(scenarios);
