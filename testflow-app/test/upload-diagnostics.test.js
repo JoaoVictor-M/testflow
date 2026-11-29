@@ -11,11 +11,12 @@ const AuditLog = require('../models/AuditLog');
 
 describe('diagnóstico sintético de upload', () => {
     let analyst;
+    let viewer;
     let demanda;
     const evidence = createEvidenceTracker();
     before(async () => {
         await connectTo('testflow-test-upload-diagnostics');
-        ({ analyst } = await createProfiles());
+        ({ analyst, viewer } = await createProfiles());
         const project = await Project.create({ title: 'Synthetic diagnostics' });
         demanda = await Demanda.create({ demandaId: evidence.prefix, nome: 'Synthetic', project: project._id });
         evidence.track(path.join(evidenceRoot, `${demanda.demandaId}_Synthetic`));
@@ -90,10 +91,8 @@ describe('diagnóstico sintético de upload', () => {
     test('diagnóstico não permite upload anônimo ou de visualizador', async (t) => {
         const lines = capture(t);
         const anonymous = await call('post', `/api/demandas/${demanda._id}/evidence`);
-        const jwt = require('jsonwebtoken');
-        const token = jwt.sign({ role: 'viewer' }, process.env.JWT_SECRET);
-        const viewer = await call('post', `/api/demandas/${demanda._id}/evidence`, token);
-        assert.deepEqual([anonymous.status, viewer.status], [401, 403]);
+        const forbidden = await call('post', `/api/demandas/${demanda._id}/evidence`, viewer.token);
+        assert.deepEqual([anonymous.status, forbidden.status], [401, 403]);
         assert.equal(lines.some((line) => JSON.parse(line).operation === 'evidence.upload'), false);
     });
 
