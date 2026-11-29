@@ -50,7 +50,12 @@ test('backend modules, persistence and authenticated HTTP work with the updated 
 
     const server = spawn(process.execPath, ['server.js'], {
         cwd: require('node:path').join(__dirname, '..'),
-        env: { ...process.env, MONGO_URI: mongoUri, JWT_SECRET: randomBytes(32).toString('hex') },
+        env: {
+            ...process.env,
+            MONGO_URI: mongoUri,
+            MONGO_AUTH_POLICY: 'legacy-no-auth',
+            JWT_SECRET: randomBytes(32).toString('hex'),
+        },
         stdio: ['ignore', 'pipe', 'pipe']
     });
     t.after(async () => {

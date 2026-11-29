@@ -11,7 +11,8 @@ prepare_ci_stack() {
   printf '%s\n' \
     "MONGO_URI=mongodb://mongodb-service:27017/testflow-db" \
     "JWT_SECRET=$jwt_secret" \
-    "PORT=3000" > "$TESTFLOW_CI_ENV"
+    "PORT=3000" \
+    "MONGO_AUTH_POLICY=legacy-no-auth" > "$TESTFLOW_CI_ENV"
   unset jwt_secret
 }
 

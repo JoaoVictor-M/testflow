@@ -68,6 +68,7 @@ test('scripts/ci/stack.sh creates a fresh 0600 JWT secret and masks it only on G
         assert.equal(lines[0], 'MONGO_URI=mongodb://mongodb-service:27017/testflow-db');
         assert.match(lines[1], /^JWT_SECRET=[a-f0-9]{64}$/);
         assert.equal(lines[2], 'PORT=3000');
+        assert.equal(lines[3], 'MONGO_AUTH_POLICY=legacy-no-auth');
         const secret = lines[1].slice('JWT_SECRET='.length);
         assert.equal(output.trim(), `::add-mask::${secret}`);
         assert.equal(fs.statSync(envPath).mode & 0o777, 0o600);

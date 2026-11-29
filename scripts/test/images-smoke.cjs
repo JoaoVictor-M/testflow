@@ -10,6 +10,9 @@ const Demanda = require('./models/Demanda');
 
 async function main() {
     assert.notEqual(process.getuid(), 0);
+    for (const readonlyPath of ['/app/readonly-probe.txt', '/app/config/readonly-probe.txt']) {
+        assert.throws(() => fs.writeFileSync(readonlyPath, 'nope'), (err) => err.code === 'EROFS' || err.code === 'EACCES');
+    }
     const base = 'https://nginx-service:8443';
     let ready = false;
     for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -73,7 +76,18 @@ async function main() {
         });
         assert.equal(removed.status, 200);
         assert.equal(fs.existsSync(`/evidencias_testes/SMOKE_Evidence/${saved.evidences[0].filename}`), false);
-        console.log('ok - login and non-root upload/removal on fresh or migrated storage');
+        const allowlistSaved = await fetch(`${base}/api/config/allowlist`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ smoke: 'https://smoke.example.test/' })
+        });
+        assert.equal(allowlistSaved.status, 200);
+        const allowlistRead = await fetch(`${base}/api/config/allowlist`, {
+            headers: { Authorization: `Bearer ${token}` }
+        });
+        assert.equal(allowlistRead.status, 200);
+        assert.deepEqual(await allowlistRead.json(), { smoke: 'https://smoke.example.test/' });
+        console.log('ok - login, allowlist config and non-root upload/removal on fresh or migrated storage');
     } finally {
         await mongoose.disconnect();
     }
