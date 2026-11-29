@@ -27,9 +27,8 @@ const wasTaken = (error) => error.code === 11000 && Boolean(error.keyPattern?.us
 const saveWithUsername = async (user, save) => {
     const current = { username: user.username };
     for (;;) {
-        const username = await usernameFor(user.name, current);
-        if (!username) throw new Error('O nome precisa ter letras ou números para gerar o usuário.');
-        user.username = username;
+        // Vazio é recusado pelo schema, como as outras validações.
+        user.username = await usernameFor(user.name, current);
         try {
             return await save();
         } catch (error) {

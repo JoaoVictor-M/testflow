@@ -166,6 +166,17 @@ describe('usuário de login derivado do nome e e-mail da conta', () => {
             assert.equal(emailService.sendLoginChangedEmail.mock.callCount(), 0);
         });
 
+        test('nome sem letras nem números é recusado sem gastar a vaga de administrador', async () => {
+            const second = await createAccount('Rui Costa', 'rui.costa', { role: 'admin' });
+
+            const refused = await update(second._id, { name: '!!!', role: 'viewer' });
+            const demoted = await update(second._id, { role: 'viewer' });
+
+            assert.equal(refused.status, 400);
+            assert.match(refused.body.message, /letras ou números/);
+            assert.equal(demoted.status, 200);
+        });
+
         test('conta inicial, criada sem e-mail, recebe o e-mail sem mudar o usuário', async () => {
             const { insertedId } = await User.collection.insertOne({
                 name: 'Administrador', username: 'admin', password: 'hash-sintetico', role: 'viewer'

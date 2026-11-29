@@ -10,7 +10,7 @@ const userSchema = new mongoose.Schema({
     },
     username: {
         type: String,
-        required: true,
+        required: [true, 'O nome precisa ter letras ou números para gerar o usuário.'],
         unique: true,
         trim: true
     },
