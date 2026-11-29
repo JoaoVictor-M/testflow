@@ -85,7 +85,9 @@ describe('rotas de evidência com nome de arquivo malicioso', () => {
         pastasCriadas.push(pasta);
         return { demanda, pasta };
     };
-    const urlDoArquivo = ({ demanda }) => `/api/demandas/${demanda._id}/evidence/${demanda.evidences[0]._id}/file`;
+    const pedirArquivo = ({ demanda }) => request(app)
+        .get(`/api/demandas/${demanda._id}/evidence/${demanda.evidences[0]._id}/file`)
+        .set('Authorization', `Bearer ${analystToken}`);
 
     test('a entrega recusa nome que sai da pasta da demanda', async () => {
         const segredo = path.join(baseDir, 'segredo-fora.txt');
@@ -93,7 +95,7 @@ describe('rotas de evidência com nome de arquivo malicioso', () => {
         arquivosCriados.push(segredo);
 
         for (const filename of ['..', '../segredo-fora.txt', segredo]) {
-            const resposta = await request(app).get(urlDoArquivo(await criarDemanda(filename)));
+            const resposta = await pedirArquivo(await criarDemanda(filename));
             assert.equal(resposta.status, 404, filename);
             assert.equal(resposta.text.includes('conteudo-fora'), false, filename);
         }
@@ -103,7 +105,7 @@ describe('rotas de evidência com nome de arquivo malicioso', () => {
         const alvo = await criarDemanda('1700-ab12-ok.txt');
         fs.writeFileSync(path.join(alvo.pasta, '1700-ab12-ok.txt'), 'conteudo-dentro');
 
-        const resposta = await request(app).get(urlDoArquivo(alvo));
+        const resposta = await pedirArquivo(alvo);
 
         assert.equal(resposta.status, 200);
         assert.equal(resposta.text, 'conteudo-dentro');
