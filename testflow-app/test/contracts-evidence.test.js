@@ -26,13 +26,13 @@ describe('evidências e conclusão da demanda', () => {
         project = await Project.create({ title: 'Projeto de evidências' });
     });
 
-    // O nome da pasta segue a regra do servidor (id e nome sem símbolos); só as pastas criadas aqui saem.
+    // O nome da pasta usa o ObjectId estável da demanda; só as pastas criadas aqui saem.
     after(async () => {
         evidence.cleanup();
         await dropAndDisconnect();
     });
 
-    const folderOf = (demanda) => path.join(evidenceRoot, `${demanda.demandaId}_${demanda.nome.replace(/\s+/g, '_')}`);
+    const folderOf = (demanda) => path.join(evidenceRoot, String(demanda._id));
 
     const newDemanda = async (status = 'Pendente') => {
         counter += 1;

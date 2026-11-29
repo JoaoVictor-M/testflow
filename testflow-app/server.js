@@ -36,7 +36,12 @@ const fs = require('fs');
 const path = require('path');
 const { logAudit } = require('./services/auditService');
 const AuditLog = require('./models/AuditLog');
-const { resolveEvidenceFile } = require('./utils/evidencePath');
+const {
+    pinLegacyStorageDirs,
+    resolveEvidenceDirForRead,
+    resolveEvidenceFile,
+    resolveEvidenceSubdir
+} = require('./utils/evidencePath');
 const requestLogger = require('./middleware/requestLogger');
 const { diagnosticError, respondUploadFailure } = require('./utils/diagnostics');
 const uploadDiagnostics = require('./middleware/uploadDiagnostics');
@@ -922,6 +927,12 @@ app.put('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
             responsaveis: responsavelIds
         };
         const oldDemanda = await Demanda.findById(req.params.id).lean();
+        if (oldDemanda && (oldDemanda.demandaId !== req.body.demandaId || oldDemanda.nome !== req.body.nome)) {
+            const pinnedEvidences = pinLegacyStorageDirs(getBaseEvidenceDir(), oldDemanda);
+            if (pinnedEvidences) {
+                demandaData.evidences = pinnedEvidences;
+            }
+        }
         const updatedDemanda = await Demanda.findByIdAndUpdate(req.params.id, demandaData, { new: true, runValidators: true }).lean();
         if (!updatedDemanda) return res.status(404).json({ message: 'Demanda não encontrada' });
         await logAudit('UPDATE', 'Demanda', updatedDemanda._id, req.user.userId, { old: cleanAuditData(oldDemanda), new: cleanAuditData(updatedDemanda) });
@@ -1320,8 +1331,15 @@ const getBaseEvidenceDir = () => {
     return baseDir;
 };
 
-// Obter diretório seguro baseado no ID exato e nome (prioriza formato novo legível)
-const getSecureEvidenceDir = async (demandaIdHash, fallbackDemandaObj = null) => {
+// Diretório de escrita imutável por ObjectId da demanda.
+const getStableEvidenceDir = (demandaIdHash) => {
+    if (!isValidMongoId(demandaIdHash)) return null;
+    const baseDir = getBaseEvidenceDir();
+    return baseDir ? resolveEvidenceSubdir(baseDir, String(demandaIdHash)) : null;
+};
+
+// Diretório seguro de leitura/exclusão (prioriza storageDir registrado e ObjectId, com fallback legado).
+const getSecureEvidenceDir = async (demandaIdHash, fallbackDemandaObj = null, evidence = null) => {
     if (!isValidMongoId(demandaIdHash)) return null;
     const baseDir = getBaseEvidenceDir();
     if (!baseDir) return null;
@@ -1330,24 +1348,9 @@ const getSecureEvidenceDir = async (demandaIdHash, fallbackDemandaObj = null) =>
     if (!demanda) {
         demanda = await Demanda.findById(demandaIdHash).lean();
     }
+    if (!demanda) return null;
 
-    if (demanda && demanda.demandaId && demanda.nome) {
-        const safeFriendlyId = String(demanda.demandaId).replace(/[^a-zA-Z0-9]/g, '');
-        const safeName = String(demanda.nome).replace(/\0/g, '').replace(/[^a-zA-Z0-9.\-_ \u00C0-\u00FF]/g, '').trim().replace(/\s+/g, '_');
-        const newFormatDir = path.resolve(path.join(baseDir, `${safeFriendlyId}_${safeName}`));
-
-        // Se a pasta nova existir, usa ela.
-        if (fs.existsSync(newFormatDir)) return newFormatDir; // eslint-disable-line security/detect-non-literal-fs-filename
-
-        // Retaguarda de compatibilidade (se existe no formato hash antigo, usa a antiga para não perder arquivos passados).
-        const oldFormatDir = path.resolve(path.join(baseDir, demandaIdHash));
-        if (fs.existsSync(oldFormatDir)) return oldFormatDir; // eslint-disable-line security/detect-non-literal-fs-filename
-
-        // Padrão novo vira base para novas criações
-        return newFormatDir;
-    }
-
-    return path.resolve(path.join(baseDir, demandaIdHash));
+    return resolveEvidenceDirForRead(baseDir, demanda, evidence);
 };
 
 const storage = multer.diskStorage({
@@ -1355,7 +1358,11 @@ const storage = multer.diskStorage({
         const demandaId = req.params.id;
         if (!isValidMongoId(demandaId)) return cb(diagnosticError('validation'), null);
         try {
-            const dir = await getSecureEvidenceDir(demandaId);
+            const demanda = await Demanda.findById(demandaId).lean();
+            if (!demanda) {
+                return cb(Object.assign(new Error('Demanda não encontrada.'), { code: 'DEMANDA_NOT_FOUND' }), null);
+            }
+            const dir = getStableEvidenceDir(demandaId);
             if (!dir) return cb(diagnosticError('file'), null);
             if (!fs.existsSync(dir)) { // eslint-disable-line security/detect-non-literal-fs-filename
                 fs.mkdirSync(dir, { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
@@ -1426,12 +1433,32 @@ const upload = multer({
 });
 const uploadEvidence = upload.single('file');
 
+const cleanupUploadedFile = async (demandaId, file) => {
+    if (!file || !file.filename) return;
+    const dir = getStableEvidenceDir(demandaId);
+    const filePath = dir && resolveEvidenceFile(dir, file.filename);
+    if (!filePath) return;
+    try {
+        await fs.promises.unlink(filePath); // eslint-disable-line security/detect-non-literal-fs-filename
+    } catch (unlinkErr) {
+        if (unlinkErr && unlinkErr.code === 'ENOENT') return;
+        logger.error('Falha na compensação de arquivo após erro no upload', {
+            demandaId: String(demandaId),
+            code: unlinkErr && unlinkErr.code ? String(unlinkErr.code) : 'FS_ERROR'
+        });
+    }
+};
+
 // Upload Evidence
 app.post('/api/demandas/:id/evidence', authMiddleware, roleMiddleware(['admin', 'analyst']), uploadDiagnostics, (req, res) => {
     uploadEvidence(req, res, async function (err) {
         if (err) {
+            if (err.code === 'DEMANDA_NOT_FOUND') {
+                return res.status(404).json({ message: 'Demanda não encontrada.' });
+            }
             return respondUploadFailure(res, err);
         }
+        let persisted = false;
         try {
             const demandaId = req.params.id;
             if (!isValidMongoId(demandaId)) return respondUploadFailure(res, diagnosticError('validation'));
@@ -1441,7 +1468,7 @@ app.post('/api/demandas/:id/evidence', authMiddleware, roleMiddleware(['admin', 
 
             const demanda = await Demanda.findById(demandaId);
             if (!demanda) {
-                if (file.path && fs.existsSync(file.path)) fs.unlinkSync(file.path); // eslint-disable-line security/detect-non-literal-fs-filename
+                await cleanupUploadedFile(demandaId, file);
                 return res.status(404).json({ message: 'Demanda não encontrada.' });
             }
 
@@ -1449,15 +1476,20 @@ app.post('/api/demandas/:id/evidence', authMiddleware, roleMiddleware(['admin', 
                 filename: file.filename,
                 originalName: file.originalname,
                 mimetype: file.mimetype,
-                size: file.size
+                size: file.size,
+                storageDir: String(demanda._id)
             };
 
             demanda.evidences.push(newEvidence);
             await demanda.save();
+            persisted = true;
 
             const populatedDemanda = await Demanda.findById(demanda._id).populate('responsaveis');
             res.status(201).json(populatedDemanda);
         } catch (error) {
+            if (!persisted && req.file) {
+                await cleanupUploadedFile(req.params.id, req.file);
+            }
             respondUploadFailure(res, error);
         }
     });
@@ -1476,13 +1508,11 @@ app.delete('/api/demandas/:id/evidence/:evidenceId', authMiddleware, roleMiddlew
         const evidence = demanda.evidences.id(evidenceId);
         if (!evidence) return res.status(404).json({ message: 'Evidência não encontrada.' });
 
-        const dirPath = await getSecureEvidenceDir(id, demanda);
-        const filePath = dirPath && resolveEvidenceFile(dirPath, evidence.filename);
-        if (filePath && fs.existsSync(filePath)) { // eslint-disable-line security/detect-non-literal-fs-filename
-            fs.unlinkSync(filePath); // eslint-disable-line security/detect-non-literal-fs-filename
-        }
+        const evidenceFilename = evidence.filename;
+        const dirPath = await getSecureEvidenceDir(id, demanda, evidence);
+        const filePath = dirPath && resolveEvidenceFile(dirPath, evidenceFilename);
 
-        // Remove from DB
+        // Remove from DB first so a persistence failure never destroys the physical file.
         demanda.evidences.pull(evidenceId);
 
         // [New] Check if evidences are empty and status is 'Testado' -> Revert to 'Pendente'
@@ -1491,6 +1521,24 @@ app.delete('/api/demandas/:id/evidence/:evidenceId', authMiddleware, roleMiddlew
         }
 
         await demanda.save();
+
+        const baseDir = getBaseEvidenceDir();
+        if (filePath && baseDir) {
+            try {
+                const { isFileStillReferenced } = require('./services/cascadeDeletionService');
+                if (!(await isFileStillReferenced(filePath, evidenceFilename, baseDir))) {
+                    await fs.promises.unlink(filePath); // eslint-disable-line security/detect-non-literal-fs-filename
+                }
+            } catch (unlinkErr) {
+                if (!unlinkErr || unlinkErr.code !== 'ENOENT') {
+                    logger.error('Falha ao remover arquivo de evidência após exclusão', {
+                        demandaId: String(id),
+                        evidenceId: String(evidenceId),
+                        code: unlinkErr && unlinkErr.code ? String(unlinkErr.code) : 'FS_ERROR'
+                    });
+                }
+            }
+        }
 
         const populatedDemanda = await Demanda.findById(demanda._id).populate('responsaveis');
         res.status(200).json(populatedDemanda);
@@ -1512,7 +1560,7 @@ app.get('/api/demandas/:id/evidence/:evidenceId/file', authMiddleware, roleMiddl
         const evidence = demanda.evidences.id(evidenceId);
         if (!evidence) return res.status(404).json({ message: 'Evidência não encontrada.' });
 
-        const dirPath = await getSecureEvidenceDir(id, demanda);
+        const dirPath = await getSecureEvidenceDir(id, demanda, evidence);
         if (!dirPath || !resolveEvidenceFile(dirPath, evidence.filename)) {
             return res.status(404).json({ message: 'Arquivo não encontrado no servidor.' });
         }

@@ -64,7 +64,7 @@ async function main() {
         const saved = await uploaded.json();
         assert.equal(saved.evidences.length, 1);
         assert.equal(saved.evidences[0].size, Buffer.byteLength(evidence));
-        assert.equal(fs.readFileSync(`/evidencias_testes/SMOKE_Evidence/${saved.evidences[0].filename}`, 'utf8'), evidence);
+        assert.equal(fs.readFileSync(`/evidencias_testes/${demanda._id}/${saved.evidences[0].filename}`, 'utf8'), evidence);
         if (process.argv[2] === 'fresh') {
             assert.equal(fs.existsSync('/evidencias_testes/legacy'), false);
         } else {
@@ -75,7 +75,7 @@ async function main() {
             method: 'DELETE', headers: { Authorization: `Bearer ${token}` }
         });
         assert.equal(removed.status, 200);
-        assert.equal(fs.existsSync(`/evidencias_testes/SMOKE_Evidence/${saved.evidences[0].filename}`), false);
+        assert.equal(fs.existsSync(`/evidencias_testes/${demanda._id}/${saved.evidences[0].filename}`), false);
         const allowlistSaved = await fetch(`${base}/api/config/allowlist`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },

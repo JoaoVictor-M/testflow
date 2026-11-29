@@ -43,6 +43,7 @@ const demandaSchema = new mongoose.Schema({
     originalName: String,
     mimetype: String,
     size: Number,
+    storageDir: { type: String, trim: true },
     uploadDate: { type: Date, default: Date.now }
   }]
 }, { timestamps: true });
