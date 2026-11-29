@@ -37,7 +37,9 @@ const { resolveEvidenceFile } = require('./utils/evidencePath');
 const requestLogger = require('./middleware/requestLogger');
 const { diagnosticError, respondUploadFailure } = require('./utils/diagnostics');
 const uploadDiagnostics = require('./middleware/uploadDiagnostics');
-const serializeAccountChange = require('./middleware/serializeAccountChange');
+const {
+    ADMIN_CHANGE_REFUSALS, changeAdminRole, sameAdminStatus, saveIfUnchanged
+} = require('./services/adminRole');
 const { isDatabaseReady } = require('./services/healthService');
 
 const cleanAuditData = (doc) => {
@@ -394,11 +396,11 @@ app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), async 
             resetPasswordExpires: Date.now() + (365 * 24 * 60 * 60 * 1000) // 1 year (pseudo "no expire")
         });
 
-        const savedUser = await newUser.save();
+        await changeAdminRole(false, newUser.role === 'admin', () => newUser.save());
 
         // Log the full user object (cleaned)
-        const newLean = await User.findById(savedUser._id).lean();
-        await logAudit('CREATE', 'User', savedUser._id, req.user.userId, { new: cleanAuditData(newLean) });
+        const newLean = await User.findById(newUser._id).lean();
+        await logAudit('CREATE', 'User', newUser._id, req.user.userId, { new: cleanAuditData(newLean) });
 
         // Generate Link
         const frontendUrl = process.env.FRONTEND_URL || 'http://localhost';
@@ -463,7 +465,7 @@ app.get(['/api/users', '/api/users/all'], authMiddleware, roleMiddleware(['admin
     }
 });
 
-app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), serializeAccountChange(async (req, res) => {
+app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
         const { username, password, role, name } = req.body;
         const userId = req.params.id;
@@ -476,11 +478,7 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), serializeAc
 
         const roleChanged = Boolean(role && role !== user.role);
 
-        // Quem exclui ou rebaixa outra conta continua admin; só o próprio rebaixamento pode zerar.
-        const demotesSelf = roleChanged && user._id.toString() === req.user.userId;
-        if (demotesSelf && !await User.exists({ role: 'admin', _id: { $ne: user._id } })) {
-            return res.status(409).json({ message: 'É preciso haver ao menos um Administrador. Promova outra conta antes.' });
-        }
+        const wasAdmin = user.role === 'admin';
         const passwordChanged = typeof password === 'string' && password.trim() !== '';
 
         if (name) user.name = name;
@@ -495,7 +493,9 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), serializeAc
             user.sessionVersion = (user.sessionVersion ?? 0) + 1;
         }
 
-        await user.save();
+        if (roleChanged) user.$where = sameAdminStatus(wasAdmin);
+        const outcome = await changeAdminRole(wasAdmin, user.role === 'admin', () => saveIfUnchanged(user));
+        if (outcome !== 'done') return res.status(409).json({ message: ADMIN_CHANGE_REFUSALS[outcome] });
 
         const newLean = await User.findById(user._id).lean();
         let summary = `Perfil do usuário modificado.`;
@@ -508,9 +508,9 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), serializeAc
     } catch (error) {
         res.status(400).json({ message: error.message });
     }
-}));
+});
 
-app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin']), serializeAccountChange(async (req, res) => {
+app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
         const userId = req.params.id;
         // O ObjectId aceita hexadecimal em maiúsculas.
@@ -518,16 +518,25 @@ app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin']), serializ
             return res.status(400).json({ message: 'Você não pode deletar a si mesmo.' });
         }
 
-        const user = await User.findByIdAndDelete(userId).lean();
-        if (!user) {
+        const target = await User.findById(userId).lean();
+        if (!target) {
             return res.status(404).json({ message: 'Usuário não encontrado' });
         }
+
+        const wasAdmin = target.role === 'admin';
+        let user;
+        const outcome = await changeAdminRole(wasAdmin, false, async () => {
+            user = await User.findOneAndDelete({ _id: userId, ...sameAdminStatus(wasAdmin) }).lean();
+            return user;
+        });
+        if (outcome !== 'done') return res.status(409).json({ message: ADMIN_CHANGE_REFUSALS[outcome] });
+
         await logAudit('DELETE', 'User', userId, req.user.userId, { old: cleanAuditData(user) });
         res.status(200).json({ message: 'Usuário deletado com sucesso' });
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
-}));
+});
 
 app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     const { users } = req.body; // Array of { name, email, role }

@@ -12,6 +12,46 @@ const createUser = (username, role) => User.create({
 
 const countAdmins = () => User.countDocuments({ role: 'admin' });
 const roleOf = async (user) => (await User.findById(user._id).lean())?.role;
+const adminCounter = async () => (await mongoose.connection.collection('admincounters').findOne({ _id: 'admins' }))?.count;
+
+const deferred = () => {
+    let resolve;
+    const promise = new Promise((done) => { resolve = done; });
+    return { promise, resolve };
+};
+
+// Segura a primeira escrita desse tipo em contas, já enviada pela API, até release().
+const pauseFirstWrite = (t, method) => {
+    const original = User.collection[method];
+    const arrived = deferred();
+    const gate = deferred();
+    let paused = false;
+    t.mock.method(User.collection, method, async function (...args) {
+        if (!paused) {
+            paused = true;
+            arrived.resolve();
+            await gate.promise;
+        }
+        return original.apply(this, args);
+    });
+    return { arrived: arrived.promise, release: gate.resolve };
+};
+
+// Faz as duas primeiras reservas de saída de admin partirem juntas, como em dois processos.
+const overlapRemovals = (t) => {
+    const { collection } = mongoose.model('AdminCounter');
+    const original = collection.updateOne;
+    const both = deferred();
+    let waiting = 0;
+    t.mock.method(collection, 'updateOne', async function (filter, ...rest) {
+        if (filter.count && waiting < 2) {
+            waiting += 1;
+            if (waiting === 2) both.resolve();
+            await both.promise;
+        }
+        return original.apply(this, [filter, ...rest]);
+    });
+};
 
 describe('gestão de contas por perfil e último administrador', () => {
     before(() => connectTo('testflow-test-users-rbac'));
@@ -81,10 +121,13 @@ describe('gestão de contas por perfil e último administrador', () => {
             assert.equal((await call('get', '/api/users', tokenFor(first))).status, 200);
         });
 
-        test('com outro admin, o primeiro pode se rebaixar ou ser excluído', async () => {
-            const third = await createUser('fixture.terceiro', 'admin');
+        test('com outro admin, o primeiro pode se rebaixar', async () => {
+            assert.equal((await demote(first, first)).status, 200);
+            assert.equal(await roleOf(first), 'viewer');
+            assert.equal(await countAdmins(), 1);
+        });
 
-            assert.equal((await demote(third, third)).status, 200);
+        test('com outro admin, o primeiro pode ser excluído', async () => {
             assert.equal((await remove(second, first)).status, 200);
             assert.equal(await User.exists({ _id: first._id }), null);
             assert.equal(await countAdmins(), 1);
@@ -121,23 +164,100 @@ describe('gestão de contas por perfil e último administrador', () => {
             });
         }
 
-        const lock = () => mongoose.connection.collection('accountlocks');
-        const holdLock = (expiresAt) => lock().insertOne({ _id: 'user-accounts', owner: 'outro-processo', expiresAt });
+        const send = (request) => request.then((response) => response);
 
-        test('uma trava vencida, deixada por processo interrompido, não impede a operação', async () => {
-            await holdLock(new Date(Date.now() - 1000));
+        const pausedChanges = {
+            'exclusão': { method: 'findOneAndDelete', change: remove },
+            'rebaixamento': { method: 'updateOne', change: demote }
+        };
 
-            assert.equal((await remove(first, second)).status, 200);
-            assert.equal(await lock().countDocuments(), 0);
+        for (const [name, { method, change }] of Object.entries(pausedChanges)) {
+            test(`${name} parada no meio não deixa outra requisição zerar os admins`, async (t) => {
+                const pause = pauseFirstWrite(t, method);
+                const slow = send(change(first, second));
+                await pause.arrived;
+
+                const other = await change(second, first);
+                pause.release();
+
+                assert.equal(other.status, 409);
+                assert.equal((await slow).status, 200);
+                assert.equal(await countAdmins(), 1);
+                assert.equal(await adminCounter(), 1);
+            });
+        }
+
+        // Uma primeira saída cria o contador antes de sobrepor as outras duas.
+        const startCounter = async () => assert.equal(
+            (await demote(first, await createUser('fixture.extra', 'admin'))).status, 200
+        );
+
+        test('duas saídas sobrepostas, uma de cada admin, aplicam só uma', async (t) => {
+            await startCounter();
+            overlapRemovals(t);
+
+            const statuses = (await Promise.all([remove(first, second), remove(second, first)]))
+                .map((response) => response.status);
+
+            assert.deepEqual(statuses.sort(), [200, 409]);
+            assert.equal(await countAdmins(), 1);
+            assert.equal(await adminCounter(), 1);
         });
 
-        test('com a trava ocupada além da espera, responde 503 sem alterar contas', async () => {
-            await holdLock(new Date(Date.now() + 60_000));
+        test('duas exclusões sobrepostas da mesma conta não gastam duas vagas', async (t) => {
+            const third = await createUser('fixture.terceiro', 'admin');
+            await startCounter();
+            overlapRemovals(t);
 
-            const response = await remove(first, second);
+            const statuses = (await Promise.all([remove(first, third), remove(second, third)]))
+                .map((response) => response.status);
 
-            assert.equal(response.status, 503);
-            assert.ok(await User.exists({ _id: second._id }));
+            assert.equal(statuses.filter((status) => status === 200).length, 1, `status ${statuses}`);
+            assert.equal(await countAdmins(), 2);
+            assert.equal(await adminCounter(), 2);
+        });
+
+        test('conta promovida entre a leitura e a exclusão não é excluída', async (t) => {
+            const member = await createUser('fixture.membro', 'viewer');
+            const pause = pauseFirstWrite(t, 'findOneAndDelete');
+            const slow = send(remove(first, member));
+            await pause.arrived;
+
+            const promotion = await call('put', `/api/users/${member._id}`, tokenFor(second)).send({ role: 'admin' });
+            pause.release();
+
+            assert.equal(promotion.status, 200);
+            assert.equal((await slow).status, 409);
+            assert.equal(await roleOf(member), 'admin');
+            assert.equal(await adminCounter(), 3);
+        });
+
+        const refusals = {
+            'nome inválido': () => ({ name: 'x'.repeat(101) }),
+            'username repetido': () => ({ username: first.username })
+        };
+
+        for (const [name, change] of Object.entries(refusals)) {
+            test(`rebaixamento recusado pelo banco (${name}) não gasta a vaga`, async () => {
+                await User.createIndexes();
+
+                const refused = await call('put', `/api/users/${second._id}`, tokenFor(first))
+                    .send({ role: 'viewer', ...change() });
+
+                assert.equal(refused.status, 400);
+                assert.equal((await demote(first, second)).status, 200);
+            });
+        }
+
+        test('admins criados e promovidos pela API entram na contagem', async () => {
+            const member = await createUser('fixture.membro', 'viewer');
+            const created = await call('post', '/api/auth/register', tokenFor(first))
+                .send({ name: 'Novo Admin', username: 'novo.admin', email: 'novo.admin@example.test', role: 'admin' });
+            const promoted = await call('put', `/api/users/${member._id}`, tokenFor(first)).send({ role: 'admin' });
+
+            assert.deepEqual([created.status, promoted.status], [201, 200]);
+            assert.equal(await countAdmins(), 4);
+            assert.equal(await adminCounter(), 4);
         });
     });
 });
