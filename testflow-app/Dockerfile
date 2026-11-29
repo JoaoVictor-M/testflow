@@ -29,7 +29,9 @@ COPY services ./services
 COPY utils ./utils
 ENV ALLOWLIST_PATH=/var/lib/testflow/allowlist.json
 # A bind mount keeps its own ownership; prepare existing storage before upgrading.
-RUN mkdir -p /evidencias_testes /var/lib/testflow && chown node:node /evidencias_testes /var/lib/testflow
+RUN mkdir -p /evidencias_testes /var/lib/testflow && \
+    cp /app/config/allowlist.json /var/lib/testflow/allowlist.json && \
+    chown -R node:node /evidencias_testes /var/lib/testflow
 USER 1000:1000
 EXPOSE 3000
 # Healthy once /ready answers 200: the server is up and MongoDB responds.

@@ -31,7 +31,7 @@ docker compose up -d
 
 A partir desse momento, as imagens mais recentes do Github Container Registry (`ghcr.io`) serão orquestradas para rodarem via porta `80` (HTTP web).
 
-As três imagens da aplicação executam sem root. O backend roda com sistema de arquivos raiz somente leitura, sem capabilities (`cap_drop: ALL`) e `no-new-privileges`, escrevendo apenas em `/evidencias_testes` e nos diretórios temporários/de configuração montados. Antes de iniciar o backend (UID/GID 1000), o
+As três imagens da aplicação executam sem root. O backend roda com sistema de arquivos raiz somente leitura, sem capabilities (`cap_drop: ALL`) e `no-new-privileges`, escrevendo apenas em `/evidencias_testes`, no volume persistente de configuração (`backend-config`) e em `/tmp`. Antes de iniciar o backend (UID/GID 1000), o
 Compose executa um serviço pontual que ajusta a propriedade do bind `evidencias_testes`. Ele não
 apaga arquivos nem troca volumes, funciona também em atualizações e não precisa de script externo.
 Somente esse serviço de preparação executa como root, sem rede e com acesso de escrita ao bind.
@@ -58,10 +58,10 @@ As portas públicas continuam 80/443 (internas 8080/8443). Sem certificados, há
 
 ### Acesso ao MongoDB e política de autenticação
 
-O MongoDB não publica porta no host e o backend valida `PORT`, `MONGO_URI`, `MONGO_ALLOWED_HOSTS` e `MONGO_AUTH_POLICY` antes de abrir conexão:
+O MongoDB não publica porta no host e o backend valida `MONGO_URI`, `MONGO_ALLOWED_HOSTS` e `MONGO_AUTH_POLICY` antes de abrir conexão (a porta interna no Compose é fixa em `3000`, alinhada ao proxy Nginx). Quando `MONGO_AUTH_POLICY` está ausente, o padrão é **`required`** (exige credenciais em `MONGO_URI`):
 
-- **Nova instalação (recomendado):** defina `MONGO_INITDB_ROOT_USERNAME`, `MONGO_INITDB_ROOT_PASSWORD`, `MONGO_APP_USERNAME` e `MONGO_APP_PASSWORD` no `.env` (o script de inicialização cria o usuário da aplicação com permissão restrita `readWrite` somente em `testflow-db`), aponte `MONGO_URI` com as credenciais da aplicação (`?authSource=testflow-db`) e defina `MONGO_AUTH_POLICY=required`.
-- **Instalação existente (volume `mongo-data` já criado sem autenticação):** não é necessário alterar o banco existente; defina explicitamente `MONGO_AUTH_POLICY=legacy-no-auth` no `.env`.
+- **Nova instalação (padrão `required`):** defina `MONGO_INITDB_ROOT_USERNAME`, `MONGO_INITDB_ROOT_PASSWORD`, `MONGO_APP_USERNAME` e `MONGO_APP_PASSWORD` no `.env` (o script de inicialização cria o usuário da aplicação com permissão restrita `readWrite` somente em `testflow-db`), aponte `MONGO_URI` com as credenciais da aplicação (`?authSource=testflow-db`) e mantenha `MONGO_AUTH_POLICY=required` (ou omita a variável).
+- **Instalação antiga (volume `mongo-data` já criado sem autenticação):** não altere o banco existente; defina `MONGO_AUTH_POLICY=legacy-no-auth` no `.env` antes de subir a versão atualizada para continuar lendo e gravando os mesmos dados na rede interna isolada.
 - **Destinos permitidos:** por padrão o backend aceita apenas o host `mongodb-service` na `MONGO_URI`. Para outro servidor de banco, liste os hosts aprovados em `MONGO_ALLOWED_HOSTS`.
 
 ### Primeiro administrador

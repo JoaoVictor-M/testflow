@@ -191,7 +191,7 @@ const validateMongoConfig = ({ mongoUri, allowedHosts, authPolicy } = {}) => {
         authMode = 'legacy-no-auth';
     } else {
         throw createRuntimeConfigError(
-            'Política de autenticação do MongoDB exige credenciais em MONGO_URI ou MONGO_AUTH_POLICY=legacy-no-auth.'
+            'MONGO_AUTH_POLICY ausente assume "required" e exige credenciais em MONGO_URI; defina MONGO_AUTH_POLICY como "required" (com credenciais) ou "legacy-no-auth" (instalação existente sem autenticação).'
         );
     }
 

@@ -50,6 +50,7 @@ services:
       NODE_EXTRA_CA_CERTS: /fixtures/certificates/testflow.crt
     volumes: !override
       - $tmp/evidence:/evidencias_testes
+      - backend-config:/var/lib/testflow
       - $tmp:/fixtures:ro
       - $root/scripts/test/images-smoke.cjs:/app/images-smoke.cjs:ro
   frontend-service:

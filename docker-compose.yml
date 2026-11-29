@@ -46,9 +46,8 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp:uid=1000,gid=1000,mode=0700
-      - /var/lib/testflow:uid=1000,gid=1000,mode=0700
     environment:
-      - PORT=${PORT:-3000}
+      - PORT=3000
       - MONGO_URI=${MONGO_URI:-mongodb://mongodb-service:27017/testflow-db}
       - MONGO_ALLOWED_HOSTS=${MONGO_ALLOWED_HOSTS:-mongodb-service}
       - MONGO_AUTH_POLICY=${MONGO_AUTH_POLICY:-}
@@ -63,6 +62,7 @@ services:
       - RECOVERY_RESET_TOKEN_MAX=${RECOVERY_RESET_TOKEN_MAX:-}
     volumes:
       - ./evidencias_testes:/evidencias_testes
+      - backend-config:/var/lib/testflow
     depends_on:
       mongodb-service:
         condition: service_healthy
@@ -118,3 +118,4 @@ services:
 
 volumes:
   mongo-data:
+  backend-config:

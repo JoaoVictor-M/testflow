@@ -182,6 +182,19 @@ describe('Configuração validada de porta e banco de dados', () => {
                 }
             );
         }
+
+        // Quando MONGO_AUTH_POLICY está ausente sem credenciais, a mensagem indica a variável e os dois valores.
+        assert.throws(
+            () => validateMongoConfig({ mongoUri: 'mongodb://mongodb-service:27017/testflow-db', authPolicy: undefined }),
+            (error) => {
+                assert.equal(error.code, 'RUNTIME_CONFIG_INVALID');
+                assert.equal(error.message.includes('MONGO_AUTH_POLICY'), true);
+                assert.equal(error.message.includes('required'), true);
+                assert.equal(error.message.includes('legacy-no-auth'), true);
+                assert.equal(error.message.includes('\n'), false);
+                return true;
+            }
+        );
     });
 });
 
