@@ -29,7 +29,7 @@ const jwt = require('jsonwebtoken');
 const authMiddleware = require('./middleware/authMiddleware');
 const roleMiddleware = require('./middleware/roleMiddleware');
 const SystemConfig = require('./models/SystemConfig');
-const { sendInviteEmail, sendResetPasswordEmail, reloadConfig } = require('./services/emailService');
+const { sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail, reloadConfig } = require('./services/emailService');
 const crypto = require('crypto');
 const multer = require('multer');
 const fs = require('fs');
@@ -43,6 +43,7 @@ const uploadDiagnostics = require('./middleware/uploadDiagnostics');
 const {
     ADMIN_CHANGE_REFUSALS, changeAdminRole, sameAdminStatus, saveIfUnchanged
 } = require('./services/adminRole');
+const { saveWithUsername, usernameFor } = require('./services/username');
 const { isDatabaseReady } = require('./services/healthService');
 
 const cleanAuditData = (doc) => {
@@ -56,6 +57,8 @@ const cleanAuditData = (doc) => {
     delete clone.evidences; // Optional, can save DB space
     return clone;
 };
+
+const EMAIL_TAKEN_MESSAGE = 'Este endereço de email já está cadastrado.';
 
 const DEFAULT_ALLOWLIST_PATH = path.join(__dirname, 'config', 'allowlist.json');
 const ALLOWLIST_PATH = process.env.ALLOWLIST_PATH ? path.resolve(process.env.ALLOWLIST_PATH) : DEFAULT_ALLOWLIST_PATH;
@@ -357,21 +360,16 @@ app.post('/api/auth/reset-password', resetPasswordLimiter, async (req, res) => {
 
 app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
-        const { username, email, role, name } = req.body;
+        const { email, role, name } = req.body;
 
-        if (!username || !email || !name) {
-            return res.status(400).json({ message: 'Nome, Username e Email são obrigatórios.' });
+        if (!email || !name) {
+            return res.status(400).json({ message: 'Nome e Email são obrigatórios.' });
         }
 
 
         const existingEmail = await User.findOne({ email });
         if (existingEmail) {
-            return res.status(400).json({ message: 'Este endereço de email já está cadastrado.' });
-        }
-
-        const existingUsername = await User.findOne({ username });
-        if (existingUsername) {
-            return res.status(400).json({ message: 'Este nome de usuário já existe.' });
+            return res.status(400).json({ message: EMAIL_TAKEN_MESSAGE });
         }
 
         // Generate token for account setup
@@ -383,7 +381,6 @@ app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), async 
 
         const newUser = new User({
             name,
-            username,
             email,
             password: randomPassword, // Will be hashed by model
             role: role || 'viewer',
@@ -391,7 +388,7 @@ app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), async 
             resetPasswordExpires: Date.now() + (365 * 24 * 60 * 60 * 1000) // 1 year (pseudo "no expire")
         });
 
-        await changeAdminRole(false, newUser.role === 'admin', () => newUser.save());
+        await changeAdminRole(false, newUser.role === 'admin', () => saveWithUsername(newUser, () => newUser.save()));
 
         // Log the full user object (cleaned)
         const newLean = await User.findById(newUser._id).lean();
@@ -401,7 +398,7 @@ app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), async 
         const setupLink = `${httpOriginConfig.publicUrl}/reset-password/${token}`;
 
         // Send email (failed email should not rollback user creation, but log error)
-        sendInviteEmail(email, username, name, setupLink)
+        sendInviteEmail(newUser.email, newUser.username, newUser.name, setupLink)
             .catch(err => logger.error('Falha ao enviar email de convite', { err }));
 
         res.status(201).json({
@@ -413,38 +410,17 @@ app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), async 
     }
 });
 
+// Antecipa o usuário que o nome vai gerar; a gravação recalcula no servidor.
 app.post('/api/users/generate-username', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
-        const { name } = req.body;
-        if (!name || !name.trim()) {
-            return res.json({ username: '' });
-        }
+        const { name, userId } = req.body;
+        if (typeof name !== 'string') return res.json({ username: '' });
 
-        const parts = name.trim().split(/\s+/);
-        if (parts.length === 0) return res.json({ username: '' });
-
-        const first = parts[0];
-        const last = parts.length > 1 ? parts[parts.length - 1] : '';
-
-        const normalize = (str) => {
-            return str ? str.normalize('NFD').replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "") : "";
-        };
-
-        let baseUsername = normalize(first);
-        if (last) {
-            baseUsername += `.${normalize(last)}`;
-        }
-
-        let username = baseUsername;
-        let counter = 1;
-
-        // Loop until unique
-        while (await User.findOne({ username })) {
-            username = `${baseUsername}${counter}`;
-            counter++;
-        }
-
-        res.json({ username });
+        const account = mongoose.isValidObjectId(userId)
+            ? await User.findById(userId).select('name username').lean()
+            : null;
+        const unchanged = account && account.name === name.trim();
+        res.json({ username: unchanged ? account.username : await usernameFor(name, account) });
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
@@ -461,7 +437,7 @@ app.get(['/api/users', '/api/users/all'], authMiddleware, roleMiddleware(['admin
 
 app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
-        const { username, password, role, name } = req.body;
+        const { email, password, role, name } = req.body;
         const userId = req.params.id;
 
         const user = await User.findById(userId);
@@ -476,8 +452,14 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), async (req,
         const passwordChanged = typeof password === 'string' && password.trim() !== '';
 
         if (name) user.name = name;
-        if (username) user.username = username;
+        if (email) user.email = email;
         if (role) user.role = role;
+        const nameChanged = user.isModified('name');
+        // O link de redefinição pendente foi para o endereço anterior.
+        if (user.isModified('email')) {
+            user.resetPasswordToken = null;
+            user.resetPasswordExpires = null;
+        }
         if (passwordChanged) {
             user.password = password;
             user.resetPasswordToken = null;
@@ -488,7 +470,9 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), async (req,
         }
 
         if (roleChanged) user.$where = sameAdminStatus(wasAdmin);
-        const outcome = await changeAdminRole(wasAdmin, user.role === 'admin', () => saveIfUnchanged(user));
+        const save = () => saveIfUnchanged(user);
+        const outcome = await changeAdminRole(wasAdmin, user.role === 'admin',
+            nameChanged ? () => saveWithUsername(user, save) : save);
         if (outcome !== 'done') return res.status(409).json({ message: ADMIN_CHANGE_REFUSALS[outcome] });
 
         const newLean = await User.findById(user._id).lean();
@@ -498,9 +482,14 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), async (req,
         }
 
         await logAudit('UPDATE', 'User', user._id, req.user.userId, { old: cleanAuditData(oldUser), new: cleanAuditData(newLean), summary });
+        if (user.username !== oldUser.username && user.email) {
+            sendLoginChangedEmail(user.email, user.username)
+                .catch(err => logger.error('Falha ao enviar aviso de novo usuário', { err }));
+        }
         res.status(200).json({ message: 'Usuário atualizado com sucesso', user: { _id: user._id, username: user.username, name: user.name, role: user.role, email: user.email } });
     } catch (error) {
-        res.status(400).json({ message: error.message });
+        const emailTaken = error.code === 11000 && error.keyPattern?.email;
+        res.status(400).json({ message: emailTaken ? EMAIL_TAKEN_MESSAGE : error.message });
     }
 });
 
@@ -568,29 +557,6 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (
                 throw new Error('Email já cadastrado.');
             }
 
-            // Generate Unique Username
-            const normalize = (str) => {
-                return str ? str.normalize('NFD').replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "") : "";
-            };
-
-            const parts = userData.name.trim().split(/\s+/);
-            const first = parts[0];
-            const last = parts.length > 1 ? parts[parts.length - 1] : '';
-
-            let baseUsername = normalize(first);
-            if (last) {
-                baseUsername += `.${normalize(last)}`;
-            }
-
-            let username = baseUsername;
-            let counter = 1;
-
-            // Loop until unique
-            while (await User.findOne({ username })) {
-                username = `${baseUsername}${counter}`;
-                counter++;
-            }
-
             // Logic same as Register
             const token = crypto.randomBytes(20).toString('hex');
             const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
@@ -598,7 +564,6 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (
 
             const newUser = new User({
                 name: userData.name,
-                username: username,
                 email: userData.email,
                 password: randomPassword,
                 role: userData.role || 'viewer',
@@ -606,7 +571,7 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (
                 resetPasswordExpires: Date.now() + (365 * 24 * 60 * 60 * 1000)
             });
 
-            const savedUser = await newUser.save();
+            const savedUser = await saveWithUsername(newUser, () => newUser.save());
 
             const newLean = await User.findById(savedUser._id).lean();
             await logAudit('CREATE', 'User', savedUser._id, req.user.userId, { new: cleanAuditData(newLean) });
@@ -614,7 +579,7 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (
             const setupLink = `${httpOriginConfig.publicUrl}/reset-password/${token}`;
 
             // Use the queue-enabled send function
-            sendInviteEmail(userData.email, username, userData.name, setupLink)
+            sendInviteEmail(newUser.email, newUser.username, newUser.name, setupLink)
                 .catch(err => logger.error('Falha ao enviar convite da importação', { err }));
 
             results.success++;
