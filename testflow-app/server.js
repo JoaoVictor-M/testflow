@@ -84,6 +84,13 @@ const AUDIT_HIDDEN_FIELDS = ['password', 'resetPasswordToken', 'resetPasswordExp
 const keepsParent = (sent, current) => sent === undefined || sent.toLowerCase() === String(current);
 const PARENT_CHANGE_MESSAGE = 'O vínculo do registro não pode ser alterado.';
 
+// O relatório da importação só devolve o que identifica a linha, nunca o resto do que foi enviado.
+const rowIdentity = (row, index) => {
+    const { name, email, role } = row ?? {};
+    const sent = Object.entries({ name, email, role }).filter(([, value]) => typeof value === 'string');
+    return { line: index + 1, ...Object.fromEntries(sent) };
+};
+
 const EMAIL_TAKEN_MESSAGE = 'Este endereço de email já está cadastrado.';
 
 const DEFAULT_ALLOWLIST_PATH = path.join(__dirname, 'config', 'allowlist.json');
@@ -529,7 +536,7 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), requireIds,
     }
 });
 
-app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin']), requireIds, async (req, res) => {
+app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin']), requireIds, acceptBody({}), async (req, res) => {
     try {
         const userId = req.params.id;
         // O ObjectId aceita hexadecimal em maiúsculas.
@@ -571,25 +578,25 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), acceptB
         details: []
     };
 
-    for (const userData of users) {
+    for (const [index, userData] of users.entries()) {
         const rowError = contractError(userData, ACCOUNT_FIELDS);
         if (rowError) {
             results.failed++;
-            results.details.push({ ...userData, error: rowError });
+            results.details.push({ ...rowIdentity(userData, index), error: rowError });
             continue;
         }
 
         // Validate role
         if (userData.role === 'admin') {
             results.failed++;
-            results.details.push({ ...userData, error: 'Criação de admin não permitida via importação.' });
+            results.details.push({ ...rowIdentity(userData, index), error: 'Criação de admin não permitida via importação.' });
             continue;
         }
 
         // Basic validation
         if (!userData.name || !userData.email) {
             results.failed++;
-            results.details.push({ ...userData, error: 'Nome ou Email ausente.' });
+            results.details.push({ ...rowIdentity(userData, index), error: 'Nome ou Email ausente.' });
             continue;
         }
 
@@ -628,7 +635,7 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), acceptB
             results.success++;
         } catch (err) {
             results.failed++;
-            results.details.push({ ...userData, error: err.message });
+            results.details.push({ ...rowIdentity(userData, index), error: err.message });
         }
     }
 
@@ -742,7 +749,7 @@ app.put('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
     }
 });
 
-app.delete('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, async (req, res) => {
+app.delete('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, acceptBody({}), async (req, res) => {
     try {
         const { executeProjectCascadeDeletion } = require('./services/cascadeDeletionService');
         const result = await executeProjectCascadeDeletion({
@@ -910,7 +917,7 @@ app.put('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
         res.status(400).json({ message: error.message });
     }
 });
-app.delete('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, async (req, res) => {
+app.delete('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, acceptBody({}), async (req, res) => {
     try {
         const { executeDemandaCascadeDeletion } = require('./services/cascadeDeletionService');
         const result = await executeDemandaCascadeDeletion({
@@ -986,7 +993,7 @@ app.put('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analyst'
         res.status(400).json({ message: error.message });
     }
 });
-app.delete('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, async (req, res) => {
+app.delete('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, acceptBody({}), async (req, res) => {
     try {
         const deletedScenario = await Scenario.findByIdAndDelete(req.params.id).lean();
         if (!deletedScenario) return res.status(404).json({ message: 'Cenário não encontrado' });
@@ -1443,7 +1450,7 @@ app.post('/api/demandas/:id/evidence', authMiddleware, roleMiddleware(['admin', 
 
 
 // Delete Evidence
-app.delete('/api/demandas/:id/evidence/:evidenceId', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.delete('/api/demandas/:id/evidence/:evidenceId', authMiddleware, roleMiddleware(['admin', 'analyst']), acceptBody({}), async (req, res) => {
     try {
         const { id, evidenceId } = req.params;
         if (!isValidMongoId(id) || !isValidMongoId(evidenceId)) return res.status(400).json({ message: 'ID Inválido' });

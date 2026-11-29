@@ -142,6 +142,49 @@ describe('contratos de entrada e projeção de contas', () => {
             assert.equal((await call('post', url, analyst.token).send({ users: rows })).status, 403);
         });
 
+        test('o relatório da importação identifica a linha sem devolver o resto do que foi enviado', async () => {
+            const secrets = { password: 'enviada', resetPasswordToken: 'enviado', resetPasswordExpires: '2030-01-01' };
+            const rows = [
+                { name: 'Com Extra', email: 'com.extra@example.test', role: 'viewer', ...secrets },
+                { name: 'Sem Email', username: 'sem.email' },
+                { name: 'Promovida', email: 'promovida@example.test', role: 'admin' },
+                { name: 'Repetida', email: viewer.user.email },
+                { name: 'Aninhada', email: secrets }
+            ];
+
+            const response = await call('post', '/api/users/import', admin.token).send({ users: rows });
+
+            const { details } = response.body.results;
+            assert.deepEqual(details.map(({ error, ...row }) => row), [
+                { line: 1, name: 'Com Extra', email: 'com.extra@example.test', role: 'viewer' },
+                { line: 2, name: 'Sem Email' },
+                { line: 3, name: 'Promovida', email: 'promovida@example.test', role: 'admin' },
+                { line: 4, name: 'Repetida', email: viewer.user.email },
+                { line: 5, name: 'Aninhada' }
+            ]);
+            assert.ok(details.every((row) => row.error));
+        });
+
+        test('exclusão com corpo é recusada e o registro continua lá', async () => {
+            const { project, demanda, scenario } = await createCatalog('corpo');
+            const evidenceId = new mongoose.Types.ObjectId();
+            await Demanda.updateOne({ _id: demanda._id }, { evidences: [{ _id: evidenceId, filename: 'a.png' }] });
+            const targets = [
+                [`/api/users/${viewer.user._id}`, admin, () => User.exists({ _id: viewer.user._id })],
+                [`/api/projects/${project._id}`, analyst, () => Project.exists({ _id: project._id })],
+                [`/api/demandas/${demanda._id}`, analyst, () => Demanda.exists({ _id: demanda._id })],
+                [`/api/scenarios/${scenario._id}`, analyst, () => Scenario.exists({ _id: scenario._id })],
+                [`/api/demandas/${demanda._id}/evidence/${evidenceId}`, analyst,
+                    () => Demanda.exists({ 'evidences._id': evidenceId })]
+            ];
+
+            for (const [url, profile, stillThere] of targets) {
+                await refused(call('delete', url, profile.token).send({ force: true }), url);
+                assert.ok(await stillThere(), url);
+                assert.equal((await call('delete', url).send({ force: true })).status, 401, url);
+            }
+        });
+
         test('exclusão recusa identificador inválido sem eco do valor', async () => {
             const message = await refused(call('delete', '/api/users/nao-e-id', admin.token));
             assert.equal(message, 'Identificador inválido.');
