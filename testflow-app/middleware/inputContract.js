@@ -5,6 +5,7 @@ const isNames = (value) => Array.isArray(value) && value.every(isText);
 
 const KINDS = new Map([
     ['text', isText],
+    ['list', Array.isArray],
     ['names', isNames],
     ['id', (value) => isText(value) && /^[a-f0-9]{24}$/i.test(value)],
     ['hours', (value) => Number.isFinite(value) && value >= 0],
@@ -16,21 +17,24 @@ const KINDS = new Map([
 const matches = (kind, value) => KINDS.get(kind)(value);
 const refuse = (res, message) => res.status(400).json({ message });
 
-const acceptBody = (fields, required = []) => {
+// Motivo da recusa de um objeto frente ao contrato, ou null se ele serve.
+const contractError = (data, fields) => {
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) return 'Formato inválido.';
     const contract = new Map(Object.entries(fields));
-    return (req, res, next) => {
-        const body = req.body ?? {};
-        const entries = Object.entries(body);
-        if (Array.isArray(body) || entries.some(([name]) => !contract.has(name))) {
-            return refuse(res, 'A requisição tem campos não permitidos.');
-        }
-        const invalid = entries.find(([name, value]) => !matches(contract.get(name), value));
-        if (invalid) return refuse(res, `Valor inválido no campo ${invalid[0]}.`);
-        const sent = new Map(entries);
-        if (required.some((name) => !sent.get(name))) return refuse(res, 'Campos obrigatórios ausentes.');
-        req.body = body;
-        return next();
-    };
+    const entries = Object.entries(data);
+    if (entries.some(([name]) => !contract.has(name))) return 'A requisição tem campos não permitidos.';
+    const invalid = entries.find(([name, value]) => !matches(contract.get(name), value));
+    return invalid ? `Valor inválido no campo ${invalid[0]}.` : null;
+};
+
+const acceptBody = (fields, required = []) => (req, res, next) => {
+    const body = req.body ?? {};
+    const error = contractError(body, fields);
+    if (error) return refuse(res, error);
+    const sent = new Map(Object.entries(body));
+    if (required.some((name) => !sent.get(name))) return refuse(res, 'Campos obrigatórios ausentes.');
+    req.body = body;
+    return next();
 };
 
 // Filtro vazio vale como ausente; parâmetros fora do contrato são ignorados, pois não gravam nada.
@@ -46,4 +50,4 @@ const requireIds = (req, res, next) => (Object.values(req.params).every((value) 
     ? next()
     : refuse(res, 'Identificador inválido.'));
 
-module.exports = { acceptBody, acceptQuery, requireIds };
+module.exports = { acceptBody, acceptQuery, contractError, requireIds };

@@ -28,7 +28,7 @@ const User = require('./models/User');
 const jwt = require('jsonwebtoken');
 const authMiddleware = require('./middleware/authMiddleware');
 const roleMiddleware = require('./middleware/roleMiddleware');
-const { acceptBody, acceptQuery, requireIds } = require('./middleware/inputContract');
+const { acceptBody, acceptQuery, contractError, requireIds } = require('./middleware/inputContract');
 const SystemConfig = require('./models/SystemConfig');
 const { sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail, reloadConfig } = require('./services/emailService');
 const crypto = require('crypto');
@@ -69,6 +69,8 @@ const DEMANDA_FIELDS = {
 const SCENARIO_FIELDS = {
     title: 'text', description: 'text', steps: 'steps', expectedResult: 'text', demanda: 'id'
 };
+// O username do cliente é aceito e ignorado: quem o define é o servidor, a partir do nome.
+const ACCOUNT_FIELDS = { name: 'text', email: 'text', role: 'text', username: 'text' };
 const AUDIT_FILTERS = {
     action: 'text', menu: 'text', user: 'text', sortBy: 'text', order: 'text', page: 'text', limit: 'text',
     startDate: 'date', endDate: 'date', startTime: 'time', endTime: 'time'
@@ -391,7 +393,7 @@ app.post('/api/auth/reset-password', resetPasswordLimiter, acceptBody({ token: '
 });
 
 
-app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), acceptBody(ACCOUNT_FIELDS), async (req, res) => {
     try {
         const { email, role, name } = req.body;
 
@@ -469,7 +471,7 @@ app.get(['/api/users', '/api/users/all'], authMiddleware, roleMiddleware(['admin
     }
 });
 
-app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), requireIds, acceptBody({ ...ACCOUNT_FIELDS, password: 'text' }), async (req, res) => {
     try {
         const { email, password, role, name } = req.body;
         const userId = req.params.id;
@@ -555,7 +557,7 @@ app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin']), requireI
     }
 });
 
-app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), acceptBody({ users: 'list' }), async (req, res) => {
     const { users } = req.body; // Array of { name, email, role }
     logger.info('Importação de usuários recebida', { count: Array.isArray(users) ? users.length : 0 });
 
@@ -570,6 +572,13 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (
     };
 
     for (const userData of users) {
+        const rowError = contractError(userData, ACCOUNT_FIELDS);
+        if (rowError) {
+            results.failed++;
+            results.details.push({ ...userData, error: rowError });
+            continue;
+        }
+
         // Validate role
         if (userData.role === 'admin') {
             results.failed++;

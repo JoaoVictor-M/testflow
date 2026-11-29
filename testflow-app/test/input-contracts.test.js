@@ -10,6 +10,8 @@ const Scenario = require('../models/Scenario');
 const User = require('../models/User');
 
 const operator = { $ne: null };
+// O findById passa por findOne; aqui interessam só as buscas por outros campos.
+const lookups = (findOne) => findOne.mock.calls.map((query) => query.arguments[0]).filter((filter) => !filter._id);
 
 describe('contratos de entrada e projeção de contas', () => {
     let admin;
@@ -91,6 +93,53 @@ describe('contratos de entrada e projeção de contas', () => {
 
             const listed = response.body.data.find((item) => item._id === entry._id.toString());
             assert.deepEqual(listed.details, { old: { name: 'Antes' }, new: { name: 'Depois' } });
+        });
+
+        test('registro e edição recusam objetos e campos extras antes de consultar', async (t) => {
+            const url = `/api/users/${viewer.user._id}`;
+            const before = await User.find().sort({ _id: 1 }).lean();
+            const findOne = t.mock.method(User, 'findOne');
+            const person = { name: 'Nova Pessoa', email: 'nova.pessoa@example.test' };
+            const cases = [
+                ['post', '/api/auth/register', { ...person, email: operator }],
+                ['post', '/api/auth/register', { ...person, name: ['x'] }],
+                ['post', '/api/auth/register', { ...person, sessionVersion: 5 }],
+                ['put', url, { email: operator }],
+                ['put', url, { password: 12345678 }],
+                ['put', url, { resetPasswordToken: 'x' }]
+            ];
+
+            for (const [method, route, body] of cases) {
+                await refused(call(method, route, admin.token).send(body), `${route} ${JSON.stringify(body)}`);
+                assert.equal((await call(method, route, analyst.token).send(body)).status, 403);
+                assert.equal((await call(method, route).send(body)).status, 401);
+            }
+            assert.equal(await refused(call('put', '/api/users/nao-e-id', admin.token).send({})), 'Identificador inválido.');
+            assert.deepEqual(lookups(findOne), []);
+            assert.deepEqual(await User.find().sort({ _id: 1 }).lean(), before);
+        });
+
+        test('a importação recusa a linha fora do contrato sem consultar com ela e segue as demais', async (t) => {
+            const url = '/api/users/import';
+            const findOne = t.mock.method(User, 'findOne');
+            const good = { name: 'Linha Certa', email: 'linha.certa@example.test', role: 'viewer' };
+            const rows = [
+                null,
+                'texto',
+                { name: 'Objeto', email: operator },
+                { name: 'Extra', email: 'extra@example.test', password: 'x' },
+                good
+            ];
+
+            const response = await call('post', url, admin.token).send({ users: rows });
+
+            assert.equal(response.status, 200);
+            assert.deepEqual([response.body.results.success, response.body.results.failed], [1, 4]);
+            assert.deepEqual(lookups(findOne).filter((filter) => 'email' in filter), [{ email: good.email }]);
+            assert.equal(await User.exists({ email: 'extra@example.test' }), null);
+            await refused(call('post', url, admin.token).send({ users: [good], extra: true }));
+            await refused(call('post', url, admin.token).send({ users: 'x' }));
+            assert.equal((await call('post', url, analyst.token).send({ users: rows })).status, 403);
         });
 
         test('exclusão recusa identificador inválido sem eco do valor', async () => {
