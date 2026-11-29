@@ -1524,12 +1524,12 @@ app.get('/api/demandas/:id/evidence/:evidenceId/file', authMiddleware, roleMiddl
         if (!evidence) return res.status(404).json({ message: 'Evidência não encontrada.' });
 
         const dirPath = await getSecureEvidenceDir(id, demanda);
-        const filePath = dirPath && resolveEvidenceFile(dirPath, evidence.filename);
-        if (!filePath) return res.status(404).json({ message: 'Arquivo não encontrado no servidor.' });
+        if (!dirPath || !resolveEvidenceFile(dirPath, evidence.filename)) {
+            return res.status(404).json({ message: 'Arquivo não encontrado no servidor.' });
+        }
 
         // O arquivo depende da sessão: nenhum cache pode guardá-lo.
-        const options = { cacheControl: false, headers: { 'Cache-Control': 'private, no-store' } };
-        return res.sendFile(filePath, options, (err) => {
+        return res.sendFile(evidence.filename, { root: dirPath, cacheControl: false, headers: { 'Cache-Control': 'private, no-store' } }, (err) => {
             if (err && !res.headersSent) res.status(404).json({ message: 'Arquivo não encontrado no servidor.' });
         });
     } catch (error) {
