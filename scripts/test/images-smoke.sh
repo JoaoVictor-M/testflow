@@ -8,12 +8,18 @@ mkdir -p "$root/.cache"
 tmp=$(mktemp -d "$root/.cache/testflow-images-XXXXXX")
 chmod 755 "$tmp"
 export BUILDX_CONFIG="$tmp/buildx"
-export COMPOSE_PROJECT_NAME="testflow-images-$(basename "$tmp" | tr '[:upper:]' '[:lower:]')"
+worktree=$(basename "$root" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n_-' '-')
+export COMPOSE_PROJECT_NAME="testflow-teste-$worktree"
 export COMPOSE_FILE="$root/docker-compose.yml:$tmp/compose.yml"
 cleanup() {
   result=$?
   if [ "$result" -ne 0 ]; then docker compose logs --tail 30 >&2 || true; fi
-  docker compose down --remove-orphans >/dev/null 2>&1 || true
+  docker compose down -v --remove-orphans >/dev/null 2>&1 || true
+  COMPOSE_FILE="$root/docker-compose.yml:$tmp/compose.yml" \
+    docker compose down -v --rmi local --remove-orphans >/dev/null 2>&1 || true
+  for component in backend frontend nginx; do
+    docker image rm "localhost/${COMPOSE_PROJECT_NAME}/testflow-${component}:latest" >/dev/null 2>&1 || true
+  done
   # Legacy fixtures use UID 1000 and restrictive modes, regardless of the host's UID.
   docker run --rm -e TESTFLOW_FIXTURE_UID="$(id -u)" -e TESTFLOW_FIXTURE_GID="$(id -g)" \
     -v "$tmp:/fixtures" "$node_image" sh -ec \
@@ -22,6 +28,8 @@ cleanup() {
   echo 'ok - isolated fixtures cleaned with host ownership restored'
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir "$tmp/certificates" "$tmp/evidence"
 cat >"$tmp/compose.yml" <<EOF
 services:
@@ -97,14 +105,14 @@ done
 docker compose exec -T backend-service node images-smoke.cjs fresh
 
 # Re-run the actual published Compose against existing root-owned storage.
-docker compose down --remove-orphans
+docker compose down -v --remove-orphans
 mkdir -p "$tmp/deploy/prod"
 git init -q "$tmp/deploy/prod"
-REGISTRY=registry.example.test IMAGE_OWNER="$COMPOSE_PROJECT_NAME" RELEASE_TAG=latest \
+REGISTRY=localhost IMAGE_OWNER="$COMPOSE_PROJECT_NAME" RELEASE_TAG=latest \
   sh scripts/ci/format-prod.sh "$root" "$tmp/deploy/prod"
 for component in backend frontend nginx; do
   docker image tag "${COMPOSE_PROJECT_NAME}-${component}-service" \
-    "registry.example.test/${COMPOSE_PROJECT_NAME}/testflow-${component}:latest"
+    "localhost/${COMPOSE_PROJECT_NAME}/testflow-${component}:latest"
 done
 cat >"$tmp/pull.yml" <<EOF
 services:

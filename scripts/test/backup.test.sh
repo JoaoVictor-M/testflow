@@ -1,13 +1,13 @@
 #!/bin/sh
 # Integration test (check.sh integration): backup -> restore into a new database and directory -> compare.
 # It needs the Docker daemon, so check.sh test-scripts skips it. Everything it touches is its own: a
-# throwaway MongoDB (tmpfs, Compose project testflow-backup-<worktree folder>, no published port),
+# throwaway MongoDB (tmpfs, Compose project testflow-teste-<worktree folder>, no published port),
 # evidence and backup folders under .cache, and age keys generated here. It never mounts the stack's
 # volumes (testflow_mongo-data, evidencias_testes) and never stops the stack.
 set -eu
 cd "$(dirname "$0")/../.."
 
-project="testflow-backup-$(basename "$PWD" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n_-' '-')"
+project="testflow-teste-$(basename "$PWD" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n_-' '-')"
 database=testflow-db
 restored=testflow-db-restored
 test_mongo="docker compose --env-file /dev/null -p $project -f docker-compose.yml -f docker-compose.teste.yml"
@@ -27,7 +27,7 @@ tmp=$(mktemp -d .cache/backup-test.XXXXXX)
 tmp=$PWD/$tmp
 made_live_dir=
 cleanup() {
-  $test_mongo down --remove-orphans >/dev/null 2>&1 || true
+  $test_mongo down -v --rmi local --remove-orphans >/dev/null 2>&1 || true
   [ -z "$made_live_dir" ] || rmdir evidencias_testes 2>/dev/null || true
   rm -rf "$tmp"
 }
@@ -43,7 +43,7 @@ printf 'evidence %s\n' "$marker" >"$tmp/evidence/project-1/scenario 1/note.txt"
 head -c 20000 /dev/urandom >"$tmp/evidence/project-1/shot.png"
 : >"$tmp/evidence/project-2/empty.txt"
 
-$test_mongo down --remove-orphans
+$test_mongo down -v --rmi local --remove-orphans
 $test_mongo up -d --wait mongodb-service
 docker compose -p "$project" -f docker-compose.yml --profile tools build --quiet backup
 

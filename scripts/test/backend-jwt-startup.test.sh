@@ -5,7 +5,8 @@ set -eu
 cd "$(dirname "$0")/../.."
 mkdir -p .cache
 tmp=$(mktemp -d "$PWD/.cache/testflow-backend-jwt-startup-XXXXXX")
-project="testflow-jwt-startup-$(basename "$tmp" | tr 'A-Z' 'a-z')"
+worktree=$(basename "$PWD" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n_-' '-')
+project="testflow-teste-$worktree"
 compose() { docker compose --env-file /dev/null -p "$project" -f docker-compose.yml -f "$tmp/compose.yml" "$@"; }
 events_pid=""
 stop_events() {
@@ -17,7 +18,7 @@ stop_events() {
 }
 cleanup() {
   stop_events
-  compose down --remove-orphans --rmi local >/dev/null 2>&1 || true
+  compose down -v --rmi local --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -134,7 +135,7 @@ assert_fails_without_healthy_or_leak() {
     exit 1
   fi
 
-  compose down --remove-orphans >/dev/null 2>&1
+  compose down -v --remove-orphans >/dev/null 2>&1
 }
 
 unset JWT_SECRET
