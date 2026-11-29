@@ -28,6 +28,7 @@ const User = require('./models/User');
 const jwt = require('jsonwebtoken');
 const authMiddleware = require('./middleware/authMiddleware');
 const roleMiddleware = require('./middleware/roleMiddleware');
+const { acceptBody, acceptQuery, requireIds } = require('./middleware/inputContract');
 const SystemConfig = require('./models/SystemConfig');
 const { sendInviteEmail, sendResetPasswordEmail, reloadConfig } = require('./services/emailService');
 const crypto = require('crypto');
@@ -56,6 +57,29 @@ const cleanAuditData = (doc) => {
     delete clone.evidences; // Optional, can save DB space
     return clone;
 };
+
+const PROJECT_FIELDS = {
+    title: 'text', status: 'text', tags: 'names', responsaveis: 'names', versions: 'names', servers: 'names'
+};
+const DEMANDA_FIELDS = {
+    demandaId: 'text', nome: 'text', tempoEstimado: 'hours', linkDemanda: 'text', status: 'text',
+    responsaveis: 'names', project: 'id'
+};
+const SCENARIO_FIELDS = {
+    title: 'text', description: 'text', steps: 'steps', expectedResult: 'text', demanda: 'id'
+};
+const AUDIT_FILTERS = {
+    action: 'text', menu: 'text', user: 'text', sortBy: 'text', order: 'text', page: 'text', limit: 'text',
+    startDate: 'date', endDate: 'date', startTime: 'time', endTime: 'time'
+};
+// Registros antigos da auditoria não saem com senha nem dados de recuperação.
+const AUDIT_HIDDEN_FIELDS = ['password', 'resetPasswordToken', 'resetPasswordExpires']
+    .flatMap((field) => [`-details.old.${field}`, `-details.new.${field}`])
+    .join(' ');
+
+// Na edição, o vínculo com o registro pai só pode ser reenviado como está.
+const keepsParent = (sent, current) => sent === undefined || sent.toLowerCase() === String(current);
+const PARENT_CHANGE_MESSAGE = 'O vínculo do registro não pode ser alterado.';
 
 const DEFAULT_ALLOWLIST_PATH = path.join(__dirname, 'config', 'allowlist.json');
 const ALLOWLIST_PATH = process.env.ALLOWLIST_PATH ? path.resolve(process.env.ALLOWLIST_PATH) : DEFAULT_ALLOWLIST_PATH;
@@ -201,7 +225,16 @@ const findOrCreateServers = async (serverNames) => {
 
 
 
-app.post('/api/auth/login', async (req, res) => {
+// Só os nomes enviados viram referências: o que não veio é preservado.
+const resolveProjectNames = async ({ tags, responsaveis, versions, servers, ...fields }) => ({
+    ...fields,
+    ...(tags && { tags: await findOrCreateTags(tags) }),
+    ...(responsaveis && { responsaveis: await findOrCreateResponsaveis(responsaveis) }),
+    ...(versions && { versions: await findOrCreateVersions(versions) }),
+    ...(servers && { servers: await findOrCreateServers(servers) })
+});
+
+app.post('/api/auth/login', acceptBody({ username: 'text', password: 'text' }, ['username', 'password']), async (req, res) => {
     try {
         const { username, password } = req.body;
         const user = await User.findOne({ username });
@@ -249,7 +282,7 @@ const {
 
 const GENERIC_RECOVERY_MESSAGE = 'Se os dados estiverem corretos, um email de recuperação será enviado.';
 
-app.post('/api/auth/forgot-password', forgotPasswordLimiter, async (req, res) => {
+app.post('/api/auth/forgot-password', forgotPasswordLimiter, acceptBody({ username: 'text', email: 'text' }), async (req, res) => {
     try {
         const rawUsername = req.body?.username;
         const rawEmail = req.body?.email;
@@ -314,7 +347,7 @@ app.get('/api/auth/validate-reset-token/:token', validateResetTokenLimiter, asyn
     }
 });
 
-app.post('/api/auth/reset-password', resetPasswordLimiter, async (req, res) => {
+app.post('/api/auth/reset-password', resetPasswordLimiter, acceptBody({ token: 'text', newPassword: 'text' }), async (req, res) => {
     try {
         const { token, newPassword } = req.body || {};
         if (typeof token !== 'string' || !token.trim() || typeof newPassword !== 'string' || !newPassword) {
@@ -452,7 +485,8 @@ app.post('/api/users/generate-username', authMiddleware, roleMiddleware(['admin'
 
 app.get(['/api/users', '/api/users/all'], authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
     try {
-        const users = await User.find({}, '-password -sessionVersion -resetPasswordToken -resetPasswordExpires').sort({ username: 1 }).lean();
+        const fields = req.user.role === 'admin' ? 'name username email role' : 'name username role';
+        const users = await User.find({}, fields).sort({ username: 1 }).lean();
         res.json(users);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -504,7 +538,7 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), async (req,
     }
 });
 
-app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin']), requireIds, async (req, res) => {
     try {
         const userId = req.params.id;
         // O ObjectId aceita hexadecimal em maiúsculas.
@@ -641,21 +675,9 @@ app.get('/api/projects', authMiddleware, async (req, res) => {
     }
 });
 
-app.post('/api/projects', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.post('/api/projects', authMiddleware, roleMiddleware(['admin', 'analyst']), acceptBody({ ...PROJECT_FIELDS, sourceId: 'id' }), async (req, res) => {
     try {
-        const tagIds = await findOrCreateTags(req.body.tags);
-        const responsavelIds = await findOrCreateResponsaveis(req.body.responsaveis);
-        const versionIds = await findOrCreateVersions(req.body.versions);
-        const serverIds = await findOrCreateServers(req.body.servers);
-
-        const newProject = new Project({
-            title: req.body.title,
-            status: req.body.status,
-            tags: tagIds,
-            responsaveis: responsavelIds,
-            versions: versionIds,
-            servers: serverIds
-        });
+        const newProject = new Project(await resolveProjectNames(req.body));
         const savedProject = await newProject.save();
         const newLean = await Project.findById(savedProject._id).lean();
         let summary = null;
@@ -728,21 +750,9 @@ app.post('/api/projects', authMiddleware, roleMiddleware(['admin', 'analyst']), 
     }
 });
 
-app.put('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.put('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, acceptBody(PROJECT_FIELDS), async (req, res) => {
     try {
-        const tagIds = await findOrCreateTags(req.body.tags);
-        const responsavelIds = await findOrCreateResponsaveis(req.body.responsaveis);
-        const versionIds = await findOrCreateVersions(req.body.versions);
-        const serverIds = await findOrCreateServers(req.body.servers);
-
-        const projectData = {
-            title: req.body.title,
-            status: req.body.status,
-            tags: tagIds,
-            responsaveis: responsavelIds,
-            versions: versionIds,
-            servers: serverIds
-        };
+        const projectData = await resolveProjectNames(req.body);
         const oldProject = await Project.findById(req.params.id).lean();
         const updatedProject = await Project.findByIdAndUpdate(req.params.id, projectData, { new: true, runValidators: true }).lean();
         if (!updatedProject) return res.status(404).json({ message: 'Projeto não encontrado' });
@@ -758,7 +768,7 @@ app.put('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
     }
 });
 
-app.delete('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.delete('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, async (req, res) => {
     try {
         const { executeProjectCascadeDeletion } = require('./services/cascadeDeletionService');
         const result = await executeProjectCascadeDeletion({
@@ -846,7 +856,7 @@ app.post('/api/config/allowlist', authMiddleware, roleMiddleware(['admin']), (re
     }
 });
 
-app.post('/api/demandas', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.post('/api/demandas', authMiddleware, roleMiddleware(['admin', 'analyst']), acceptBody({ ...DEMANDA_FIELDS, sourceId: 'id' }), async (req, res) => {
     try {
         if (!validateLinkDemanda(req.body.linkDemanda)) {
             return res.status(400).json({ message: 'URL de demanda não permitida pela allowlist configurada.' });
@@ -895,7 +905,7 @@ app.post('/api/demandas', authMiddleware, roleMiddleware(['admin', 'analyst']), 
         res.status(400).json({ message: error.message });
     }
 });
-app.get('/api/demandas', authMiddleware, async (req, res) => {
+app.get('/api/demandas', authMiddleware, acceptQuery({ projectId: 'id' }), async (req, res) => {
     try {
         const projectId = req.query.projectId;
         if (!projectId) {
@@ -907,21 +917,16 @@ app.get('/api/demandas', authMiddleware, async (req, res) => {
         res.status(500).json({ message: error.message });
     }
 });
-app.put('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.put('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, acceptBody(DEMANDA_FIELDS), async (req, res) => {
     try {
         if (!validateLinkDemanda(req.body.linkDemanda)) {
             return res.status(400).json({ message: 'URL de demanda não permitida pela allowlist configurada.' });
         }
-        const responsavelIds = await findOrCreateResponsaveis(req.body.responsaveis);
-        const demandaData = {
-            demandaId: req.body.demandaId,
-            nome: req.body.nome,
-            tempoEstimado: req.body.tempoEstimado,
-            linkDemanda: req.body.linkDemanda,
-            status: req.body.status,
-            responsaveis: responsavelIds
-        };
         const oldDemanda = await Demanda.findById(req.params.id).lean();
+        if (!oldDemanda) return res.status(404).json({ message: 'Demanda não encontrada' });
+        const { project, responsaveis, ...demandaData } = req.body;
+        if (!keepsParent(project, oldDemanda.project)) return res.status(400).json({ message: PARENT_CHANGE_MESSAGE });
+        if (responsaveis) demandaData.responsaveis = await findOrCreateResponsaveis(responsaveis);
         const updatedDemanda = await Demanda.findByIdAndUpdate(req.params.id, demandaData, { new: true, runValidators: true }).lean();
         if (!updatedDemanda) return res.status(404).json({ message: 'Demanda não encontrada' });
         await logAudit('UPDATE', 'Demanda', updatedDemanda._id, req.user.userId, { old: cleanAuditData(oldDemanda), new: cleanAuditData(updatedDemanda) });
@@ -931,7 +936,7 @@ app.put('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
         res.status(400).json({ message: error.message });
     }
 });
-app.delete('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.delete('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, async (req, res) => {
     try {
         const { executeDemandaCascadeDeletion } = require('./services/cascadeDeletionService');
         const result = await executeDemandaCascadeDeletion({
@@ -949,7 +954,7 @@ app.delete('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analys
 });
 
 
-app.post('/api/scenarios', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.post('/api/scenarios', authMiddleware, roleMiddleware(['admin', 'analyst']), acceptBody({ ...SCENARIO_FIELDS, sourceId: 'id' }), async (req, res) => {
     try {
         const newScenario = new Scenario({
             title: req.body.title,
@@ -971,14 +976,11 @@ app.post('/api/scenarios', authMiddleware, roleMiddleware(['admin', 'analyst']),
         res.status(400).json({ message: error.message });
     }
 });
-app.get('/api/scenarios', authMiddleware, async (req, res) => {
+app.get('/api/scenarios', authMiddleware, acceptQuery({ demandaId: 'id' }), async (req, res) => {
     try {
         const demandaId = req.query.demandaId;
         if (!demandaId) {
             return res.status(400).json({ message: 'O demandaId é obrigatório' });
-        }
-        if (!mongoose.Types.ObjectId.isValid(demandaId)) {
-            return res.status(400).json({ message: 'O demandaId é inválido' });
         }
         const demandaObjId = new mongoose.Types.ObjectId(demandaId);
         const scenarios = await Scenario.find({ demanda: demandaObjId }).sort({ createdAt: 1, _id: 1 }).lean();
@@ -988,7 +990,7 @@ app.get('/api/scenarios', authMiddleware, async (req, res) => {
         res.status(500).json({ message: error.message });
     }
 });
-app.get('/api/scenarios/:id', authMiddleware, async (req, res) => {
+app.get('/api/scenarios/:id', authMiddleware, requireIds, async (req, res) => {
     try {
         const scenario = await Scenario.findById(req.params.id);
         if (!scenario) return res.status(404).json({ message: 'Cenário não encontrado' });
@@ -997,9 +999,11 @@ app.get('/api/scenarios/:id', authMiddleware, async (req, res) => {
         res.status(500).json({ message: error.message });
     }
 });
-app.put('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.put('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, acceptBody(SCENARIO_FIELDS), async (req, res) => {
     try {
         const oldScenario = await Scenario.findById(req.params.id).lean();
+        if (!oldScenario) return res.status(404).json({ message: 'Cenário não encontrado' });
+        if (!keepsParent(req.body.demanda, oldScenario.demanda)) return res.status(400).json({ message: PARENT_CHANGE_MESSAGE });
         const updatedScenario = await Scenario.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true }).lean();
         if (!updatedScenario) return res.status(404).json({ message: 'Cenário não encontrado' });
         await logAudit('UPDATE', 'Scenario', updatedScenario._id, req.user.userId, { old: cleanAuditData(oldScenario), new: cleanAuditData(updatedScenario) });
@@ -1008,7 +1012,7 @@ app.put('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analyst'
         res.status(400).json({ message: error.message });
     }
 });
-app.delete('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.delete('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, async (req, res) => {
     try {
         const deletedScenario = await Scenario.findByIdAndDelete(req.params.id).lean();
         if (!deletedScenario) return res.status(404).json({ message: 'Cenário não encontrado' });
@@ -1018,7 +1022,7 @@ app.delete('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analy
         res.status(500).json({ message: error.message });
     }
 });
-app.patch('/api/scenarios/:id/status', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
+app.patch('/api/scenarios/:id/status', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, acceptBody({ status: 'text', mantisLink: 'text' }), async (req, res) => {
     try {
         const { status, mantisLink } = req.body;
         const scenarioId = req.params.id;
@@ -1043,7 +1047,7 @@ app.patch('/api/scenarios/:id/status', authMiddleware, roleMiddleware(['admin', 
 });
 
 
-app.get('/api/stats', authMiddleware, async (req, res) => {
+app.get('/api/stats', authMiddleware, acceptQuery({ projectId: 'id', responsavelId: 'id' }), async (req, res) => {
     try {
         const { projectId, responsavelId } = req.query;
 
@@ -1528,7 +1532,7 @@ app.get('/api/demandas/:id/evidence/:evidenceId/file', authMiddleware, roleMiddl
     }
 });
 
-app.get('/api/audit', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+app.get('/api/audit', authMiddleware, roleMiddleware(['admin']), acceptQuery(AUDIT_FILTERS), async (req, res) => {
     try {
         const page = parseInt(req.query.page) || 1;
         const limit = parseInt(req.query.limit) || 20;
@@ -1540,10 +1544,12 @@ app.get('/api/audit', authMiddleware, roleMiddleware(['admin']), async (req, res
 
         // Handle User filter
         if (req.query.user) {
+            // Busca literal: o texto digitado não vira expressão regular.
+            const term = req.query.user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const users = await User.find({
                 $or: [
-                    { name: { $regex: req.query.user, $options: 'i' } },
-                    { username: { $regex: req.query.user, $options: 'i' } }
+                    { name: { $regex: term, $options: 'i' } },
+                    { username: { $regex: term, $options: 'i' } }
                 ]
             }).select('_id').lean();
             const userIds = users.map(u => u._id);
@@ -1590,6 +1596,7 @@ app.get('/api/audit', authMiddleware, roleMiddleware(['admin']), async (req, res
 
         const total = await AuditLog.countDocuments(query);
         let logs = await AuditLog.find(query)
+            .select(AUDIT_HIDDEN_FIELDS)
             .populate('user', 'name username')
             .sort(sortOptions)
             .skip(skip)
