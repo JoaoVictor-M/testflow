@@ -47,4 +47,6 @@ const demandaSchema = new mongoose.Schema({
   }]
 }, { timestamps: true });
 
+demandaSchema.index({ project: 1 });
+
 module.exports = mongoose.model('Demanda', demandaSchema);

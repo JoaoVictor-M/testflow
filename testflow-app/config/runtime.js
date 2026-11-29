@@ -1,10 +1,21 @@
+const os = require('os');
+
 const DEFAULT_PORT = 3000;
 const DEFAULT_MONGO_URI = 'mongodb://mongodb-service:27017/testflow-db';
 const DEFAULT_ALLOWED_MONGO_HOSTS = ['mongodb-service'];
 const DEFAULT_FRONTEND_URL = 'https://localhost/testflow';
+const DEFAULT_MAX_WORKERS = 2;
+const DEFAULT_MONGO_MAX_POOL_SIZE = 10;
+const DEFAULT_MONGO_SERVER_SELECTION_TIMEOUT_MS = 5000;
+const DEFAULT_MONGO_SOCKET_TIMEOUT_MS = 30000;
+const DEFAULT_MONGO_QUERY_MAX_TIME_MS = 10000;
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10000;
+const DEFAULT_API_LIST_MAX_LIMIT = 1000;
+const DEFAULT_AUDIT_MAX_LIMIT = 100;
 const VALID_AUTH_POLICIES = new Set(['', 'required', 'legacy-no-auth']);
 const MONGO_DATABASE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const PORT_PATTERN = /^[0-9]{1,5}$/;
+const INT_PATTERN = /^[0-9]+$/;
 const HOST_LABEL_PATTERN = /^[a-z0-9-]+$/;
 const IPV6_CHARS_PATTERN = /^[0-9a-f:.]+$/;
 
@@ -12,6 +23,21 @@ const createRuntimeConfigError = (message) => {
     const error = new Error(message);
     error.code = 'RUNTIME_CONFIG_INVALID';
     return error;
+};
+
+const parseBoundedInt = (raw, { label, fallback, min, max }) => {
+    if (raw === undefined || raw === null || String(raw).trim() === '') {
+        return fallback;
+    }
+    const trimmed = String(raw).trim();
+    if (!INT_PATTERN.test(trimmed)) {
+        throw createRuntimeConfigError(`${label} inválido: informe um número inteiro entre ${min} e ${max}.`);
+    }
+    const value = Number(trimmed);
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+        throw createRuntimeConfigError(`${label} inválido: informe um número inteiro entre ${min} e ${max}.`);
+    }
+    return value;
 };
 
 const parseNumericPort = (raw, label) => {
@@ -285,7 +311,28 @@ const getHttpOriginConfig = (env = process.env) => {
     return { publicUrl, publicOrigin: origin, allowedOrigins };
 };
 
-const getRuntimeConfig = (env = process.env) => {
+const getQueryLimits = (env = process.env) => ({
+    mongoQueryMaxTimeMs: parseBoundedInt(env.MONGO_QUERY_MAX_TIME_MS, {
+        label: 'MONGO_QUERY_MAX_TIME_MS',
+        fallback: DEFAULT_MONGO_QUERY_MAX_TIME_MS,
+        min: 500,
+        max: 60000,
+    }),
+    apiListMaxLimit: parseBoundedInt(env.API_LIST_MAX_LIMIT, {
+        label: 'API_LIST_MAX_LIMIT',
+        fallback: DEFAULT_API_LIST_MAX_LIMIT,
+        min: 1,
+        max: 5000,
+    }),
+    auditMaxLimit: parseBoundedInt(env.AUDIT_MAX_LIMIT, {
+        label: 'AUDIT_MAX_LIMIT',
+        fallback: DEFAULT_AUDIT_MAX_LIMIT,
+        min: 1,
+        max: 500,
+    }),
+});
+
+const getRuntimeConfig = (env = process.env, { cpuCount = os.cpus().length } = {}) => {
     const port = parsePort(env.PORT);
     const mongo = validateMongoConfig({
         mongoUri: env.MONGO_URI,
@@ -293,12 +340,45 @@ const getRuntimeConfig = (env = process.env) => {
         authPolicy: env.MONGO_AUTH_POLICY,
     });
     const httpOrigins = getHttpOriginConfig(env);
+    const queryLimits = getQueryLimits(env);
+    const defaultWorkers = Math.min(Math.max(1, cpuCount || 1), DEFAULT_MAX_WORKERS);
     return {
         port,
         mongoUri: mongo.mongoUri,
         mongoHosts: mongo.hosts,
         mongoDatabase: mongo.database,
         mongoAuthMode: mongo.authMode,
+        webConcurrency: parseBoundedInt(env.WEB_CONCURRENCY, {
+            label: 'WEB_CONCURRENCY',
+            fallback: defaultWorkers,
+            min: 1,
+            max: 16,
+        }),
+        mongoMaxPoolSize: parseBoundedInt(env.MONGO_MAX_POOL_SIZE, {
+            label: 'MONGO_MAX_POOL_SIZE',
+            fallback: DEFAULT_MONGO_MAX_POOL_SIZE,
+            min: 1,
+            max: 100,
+        }),
+        mongoServerSelectionTimeoutMs: parseBoundedInt(env.MONGO_SERVER_SELECTION_TIMEOUT_MS, {
+            label: 'MONGO_SERVER_SELECTION_TIMEOUT_MS',
+            fallback: DEFAULT_MONGO_SERVER_SELECTION_TIMEOUT_MS,
+            min: 500,
+            max: 60000,
+        }),
+        mongoSocketTimeoutMs: parseBoundedInt(env.MONGO_SOCKET_TIMEOUT_MS, {
+            label: 'MONGO_SOCKET_TIMEOUT_MS',
+            fallback: DEFAULT_MONGO_SOCKET_TIMEOUT_MS,
+            min: 1000,
+            max: 120000,
+        }),
+        shutdownTimeoutMs: parseBoundedInt(env.SHUTDOWN_TIMEOUT_MS, {
+            label: 'SHUTDOWN_TIMEOUT_MS',
+            fallback: DEFAULT_SHUTDOWN_TIMEOUT_MS,
+            min: 1000,
+            max: 60000,
+        }),
+        ...queryLimits,
         ...httpOrigins,
     };
 };
@@ -308,6 +388,7 @@ module.exports = {
     DEFAULT_MONGO_URI,
     DEFAULT_FRONTEND_URL,
     parsePort,
+    parseBoundedInt,
     parseAllowedMongoHosts,
     validateMongoConfig,
     parseStrictOrigin,
@@ -315,5 +396,6 @@ module.exports = {
     parseCorsAllowedOrigins,
     isCorsOriginAllowed,
     getHttpOriginConfig,
+    getQueryLimits,
     getRuntimeConfig,
 };

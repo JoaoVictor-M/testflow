@@ -1,11 +1,13 @@
 const { logger } = require('./utils/logger');
 const { getJwtSecret } = require('./config/jwt');
-const { getHttpOriginConfig, getRuntimeConfig, isCorsOriginAllowed } = require('./config/runtime');
+const { getHttpOriginConfig, getQueryLimits, getRuntimeConfig, isCorsOriginAllowed } = require('./config/runtime');
 
 let httpOriginConfig;
+let queryLimits;
 try {
     getJwtSecret();
     httpOriginConfig = require.main === module ? getRuntimeConfig() : getHttpOriginConfig();
+    queryLimits = getQueryLimits();
 } catch (error) {
     if (require.main === module) {
         logger.error(error.message, { code: error.code });
@@ -44,7 +46,8 @@ const {
     ADMIN_CHANGE_REFUSALS, changeAdminRole, sameAdminStatus, saveIfUnchanged
 } = require('./services/adminRole');
 const { saveWithUsername, usernameFor } = require('./services/username');
-const { isDatabaseReady } = require('./services/healthService');
+const { isDraining, isReady, setDraining } = require('./services/healthService');
+const { connectWithRetry, createGracefulShutdown } = require('./services/lifecycle');
 
 const cleanAuditData = (doc) => {
     if (!doc) return doc;
@@ -63,18 +66,29 @@ const EMAIL_TAKEN_MESSAGE = 'Este endereço de email já está cadastrado.';
 const DEFAULT_ALLOWLIST_PATH = path.join(__dirname, 'config', 'allowlist.json');
 const ALLOWLIST_PATH = process.env.ALLOWLIST_PATH ? path.resolve(process.env.ALLOWLIST_PATH) : DEFAULT_ALLOWLIST_PATH;
 
-const readAllowlist = () => {
-    const sourcePath = fs.existsSync(ALLOWLIST_PATH) // eslint-disable-line security/detect-non-literal-fs-filename
-        ? ALLOWLIST_PATH
-        : (fs.existsSync(DEFAULT_ALLOWLIST_PATH) ? DEFAULT_ALLOWLIST_PATH : null);
-    if (!sourcePath) return null;
-    return JSON.parse(fs.readFileSync(sourcePath, 'utf8')); // eslint-disable-line security/detect-non-literal-fs-filename
+const resolveListLimit = (rawLimit, maxLimit = queryLimits.apiListMaxLimit) => {
+    const parsed = Number.parseInt(rawLimit, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return maxLimit;
+    return Math.min(parsed, maxLimit);
 };
 
-const validateLinkDemanda = (link) => {
+const readAllowlist = async () => {
+    for (const candidate of [ALLOWLIST_PATH, DEFAULT_ALLOWLIST_PATH]) {
+        try {
+            const raw = await fs.promises.readFile(candidate, 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename
+            return JSON.parse(raw);
+        } catch (error) {
+            if (error?.code === 'ENOENT') continue;
+            throw error;
+        }
+    }
+    return null;
+};
+
+const validateLinkDemanda = async (link) => {
     if (!link) return true;
     try {
-        const allowlist = readAllowlist();
+        const allowlist = await readAllowlist();
         if (allowlist === null) return true;
         for (const key in allowlist) {
             if (link.startsWith(allowlist[key])) {
@@ -93,11 +107,11 @@ const helmet = require('helmet');
 app.use(helmet({
     contentSecurityPolicy: {
         directives: {
-            defaultSrc: ["'none'"],          // Strict fallback default
-            scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
-            styleSrc: ["'self'", "'unsafe-inline'"],
+            defaultSrc: ["'none'"],
+            scriptSrc: ["'self'"],
+            styleSrc: ["'self'"],
             imgSrc: ["'self'", "data:", "blob:"],
-            connectSrc: ["'self'", "*"],     // allow APIs
+            connectSrc: ["'self'"],
             fontSrc: ["'self'", "data:"],
             objectSrc: ["'none'"],
             mediaSrc: ["'self'"],
@@ -105,9 +119,9 @@ app.use(helmet({
             baseUri: ["'none'"],
             formAction: ["'none'"],
             frameAncestors: ["'none'"],
-            workerSrc: ["'none'"],           // Explicit to satiate ZAP
-            manifestSrc: ["'none'"],         // Explicit to satiate ZAP
-            prefetchSrc: ["'none'"]          // Explicit to satiate ZAP
+            workerSrc: ["'none'"],
+            manifestSrc: ["'none'"],
+            prefetchSrc: ["'none'"]
         }
     },
     crossOriginResourcePolicy: { policy: "cross-origin" },
@@ -115,19 +129,19 @@ app.use(helmet({
 }));
 app.disable('x-powered-by');
 
+app.use((req, res, next) => {
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+    next();
+});
+
 app.use(requestLogger);
 
 // Sondas dos containers: sem autenticação e sem dado algum além do estado.
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
 app.get('/ready', async (req, res) => {
-    if (await isDatabaseReady()) return res.json({ status: 'ok' });
-    logger.warn('banco de dados indisponível');
+    if (await isReady()) return res.json({ status: 'ok' });
+    logger.warn(isDraining() ? 'servidor em encerramento' : 'banco de dados indisponível');
     res.status(503).json({ status: 'unavailable' });
-});
-
-app.use((req, res, next) => {
-    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
-    next();
 });
 
 app.use(express.json({ limit: '50mb' }));
@@ -599,7 +613,15 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), async (
 
 app.get('/api/projects', authMiddleware, async (req, res) => {
     try {
-        const projects = await Project.find({}).populate('tags').populate('responsaveis').populate('versions').populate('servers').lean();
+        const limit = resolveListLimit(req.query.limit);
+        const projects = await Project.find({})
+            .populate('tags')
+            .populate('responsaveis')
+            .populate('versions')
+            .populate('servers')
+            .limit(limit)
+            .maxTimeMS(queryLimits.mongoQueryMaxTimeMs)
+            .lean();
         res.status(200).json(projects);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -743,7 +765,7 @@ app.delete('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analys
 
 app.get('/api/tags', async (req, res) => {
     try {
-        const tags = await Tag.find({}).sort({ name: 1 }).lean();
+        const tags = await Tag.find({}).sort({ name: 1 }).limit(resolveListLimit(req.query.limit)).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
         res.status(200).json(tags);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -753,7 +775,7 @@ app.get('/api/tags', async (req, res) => {
 
 app.get('/api/responsaveis', authMiddleware, async (req, res) => {
     try {
-        const responsaveis = await Responsavel.find({}).sort({ name: 1 }).lean();
+        const responsaveis = await Responsavel.find({}).sort({ name: 1 }).limit(resolveListLimit(req.query.limit)).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
         res.status(200).json(responsaveis);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -762,7 +784,7 @@ app.get('/api/responsaveis', authMiddleware, async (req, res) => {
 
 app.get('/api/versions', async (req, res) => {
     try {
-        const items = await Version.find({}).sort({ name: 1 }).lean();
+        const items = await Version.find({}).sort({ name: 1 }).limit(resolveListLimit(req.query.limit)).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
         res.status(200).json(items);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -771,7 +793,7 @@ app.get('/api/versions', async (req, res) => {
 
 app.get('/api/servers', async (req, res) => {
     try {
-        const items = await Server.find({}).sort({ name: 1 }).lean();
+        const items = await Server.find({}).sort({ name: 1 }).limit(resolveListLimit(req.query.limit)).maxTimeMS(queryLimits.mongoQueryMaxTimeMs).lean();
         res.status(200).json(items);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -787,23 +809,23 @@ app.get('/api/system/version', async (req, res) => {
     }
 });
 
-app.get('/api/config/allowlist', authMiddleware, (req, res) => {
+app.get('/api/config/allowlist', authMiddleware, async (req, res) => {
     try {
-        const data = readAllowlist();
+        const data = await readAllowlist();
         res.json(data ?? {});
     } catch {
         res.status(500).json({ message: 'Erro ao carregar allowlist' });
     }
 });
 
-app.post('/api/config/allowlist', authMiddleware, roleMiddleware(['admin']), (req, res) => {
+app.post('/api/config/allowlist', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
         const newData = req.body;
         if (!newData || typeof newData !== 'object') {
             return res.status(400).json({ message: 'Formato inválido. Esperado um objeto JSON.' });
         }
-        fs.mkdirSync(path.dirname(ALLOWLIST_PATH), { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
-        fs.writeFileSync(ALLOWLIST_PATH, JSON.stringify(newData, null, 2), 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename
+        await fs.promises.mkdir(path.dirname(ALLOWLIST_PATH), { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
+        await fs.promises.writeFile(ALLOWLIST_PATH, JSON.stringify(newData, null, 2), 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename
         res.json({ message: 'Allowlist atualizada com sucesso', data: newData });
     } catch (error) {
         logger.error('Erro ao salvar allowlist', { err: error });
@@ -813,7 +835,7 @@ app.post('/api/config/allowlist', authMiddleware, roleMiddleware(['admin']), (re
 
 app.post('/api/demandas', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
     try {
-        if (!validateLinkDemanda(req.body.linkDemanda)) {
+        if (!await validateLinkDemanda(req.body.linkDemanda)) {
             return res.status(400).json({ message: 'URL de demanda não permitida pela allowlist configurada.' });
         }
         const responsavelIds = await findOrCreateResponsaveis(req.body.responsaveis);
@@ -866,7 +888,11 @@ app.get('/api/demandas', authMiddleware, async (req, res) => {
         if (!projectId) {
             return res.status(400).json({ message: 'O projectId é obrigatório' });
         }
-        const demandas = await Demanda.find({ project: projectId }).populate('responsaveis').lean();
+        const demandas = await Demanda.find({ project: projectId })
+            .populate('responsaveis')
+            .limit(resolveListLimit(req.query.limit))
+            .maxTimeMS(queryLimits.mongoQueryMaxTimeMs)
+            .lean();
         res.status(200).json(demandas);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -874,7 +900,7 @@ app.get('/api/demandas', authMiddleware, async (req, res) => {
 });
 app.put('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), async (req, res) => {
     try {
-        if (!validateLinkDemanda(req.body.linkDemanda)) {
+        if (!await validateLinkDemanda(req.body.linkDemanda)) {
             return res.status(400).json({ message: 'URL de demanda não permitida pela allowlist configurada.' });
         }
         const responsavelIds = await findOrCreateResponsaveis(req.body.responsaveis);
@@ -946,7 +972,11 @@ app.get('/api/scenarios', authMiddleware, async (req, res) => {
             return res.status(400).json({ message: 'O demandaId é inválido' });
         }
         const demandaObjId = new mongoose.Types.ObjectId(demandaId);
-        const scenarios = await Scenario.find({ demanda: demandaObjId }).sort({ createdAt: 1, _id: 1 }).lean();
+        const scenarios = await Scenario.find({ demanda: demandaObjId })
+            .sort({ createdAt: 1, _id: 1 })
+            .limit(resolveListLimit(req.query.limit))
+            .maxTimeMS(queryLimits.mongoQueryMaxTimeMs)
+            .lean();
         res.status(200).json(scenarios);
     } catch (error) {
         logger.error('Erro na rota GET /api/scenarios', { err: error });
@@ -1495,8 +1525,12 @@ app.get('/api/demandas/:id/evidence/:evidenceId/file', authMiddleware, roleMiddl
 
 app.get('/api/audit', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
-        const page = parseInt(req.query.page) || 1;
-        const limit = parseInt(req.query.limit) || 20;
+        const parsedPage = Number.parseInt(req.query.page, 10);
+        const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
+        const parsedLimit = Number.parseInt(req.query.limit, 10);
+        const limit = Number.isFinite(parsedLimit) && parsedLimit >= 1
+            ? Math.min(parsedLimit, queryLimits.auditMaxLimit)
+            : Math.min(20, queryLimits.auditMaxLimit);
         const skip = (page - 1) * limit;
 
         const query = {};
@@ -1553,12 +1587,13 @@ app.get('/api/audit', authMiddleware, roleMiddleware(['admin']), async (req, res
             // Note: sortBy=user natively isn't supported purely here, so it falls back to date
         }
 
-        const total = await AuditLog.countDocuments(query);
+        const total = await AuditLog.countDocuments(query).maxTimeMS(queryLimits.mongoQueryMaxTimeMs);
         let logs = await AuditLog.find(query)
             .populate('user', 'name username')
             .sort(sortOptions)
             .skip(skip)
             .limit(limit)
+            .maxTimeMS(queryLimits.mongoQueryMaxTimeMs)
             .lean();
 
         // Safe User sorting (In-Memory for the current page only to prevent limit drops)
@@ -1610,6 +1645,8 @@ const start = () => {
         process.exit(1);
     }
 
+    setDraining(false);
+
     if (runtimeConfig.mongoAuthMode === 'legacy-no-auth') {
         logger.warn('Conectando ao MongoDB com política explícita legacy-no-auth', {
             hosts: runtimeConfig.mongoHosts,
@@ -1617,22 +1654,48 @@ const start = () => {
         });
     }
 
-    mongoose.connect(runtimeConfig.mongoUri)
-        .then(() => logger.info('Conexão com o MongoDB estabelecida', {
+    const mongoOptions = {
+        maxPoolSize: runtimeConfig.mongoMaxPoolSize,
+        serverSelectionTimeoutMS: runtimeConfig.mongoServerSelectionTimeoutMs,
+        socketTimeoutMS: runtimeConfig.mongoSocketTimeoutMs,
+    };
+
+    const mongoConnector = connectWithRetry({
+        connect: () => mongoose.connect(runtimeConfig.mongoUri, mongoOptions),
+        logger,
+        context: {
             hosts: runtimeConfig.mongoHosts,
             database: runtimeConfig.mongoDatabase,
             authMode: runtimeConfig.mongoAuthMode,
-        }))
-        .catch((error) => logger.error('Erro ao conectar no MongoDB', {
-            code: error?.code,
-            name: error?.name,
-            hosts: runtimeConfig.mongoHosts,
-            database: runtimeConfig.mongoDatabase,
-        }));
-
-    return app.listen(runtimeConfig.port, () => {
-        logger.info('Backend rodando', { port: runtimeConfig.port });
+            maxPoolSize: runtimeConfig.mongoMaxPoolSize,
+        },
     });
+
+    const server = app.listen(runtimeConfig.port, () => {
+        logger.info('Backend rodando', {
+            port: runtimeConfig.port,
+            maxPoolSize: runtimeConfig.mongoMaxPoolSize,
+            shutdownTimeoutMs: runtimeConfig.shutdownTimeoutMs,
+        });
+    });
+
+    const shutdown = createGracefulShutdown({
+        server,
+        closeDatabase: async () => {
+            if (mongoose.connection.readyState !== 0) {
+                await mongoose.connection.close(false);
+            }
+        },
+        setDraining,
+        stopReconnect: () => mongoConnector.stop(),
+        timeoutMs: runtimeConfig.shutdownTimeoutMs,
+        logger,
+    });
+
+    process.once('SIGTERM', () => shutdown('SIGTERM'));
+    process.once('SIGINT', () => shutdown('SIGINT'));
+
+    return server;
 };
 
 if (require.main === module) start();
