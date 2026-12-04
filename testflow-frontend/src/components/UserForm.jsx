@@ -87,7 +87,8 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
                 onSaveSuccess(response.data.user, 'update');
             } else {
                 response = await api.post('/auth/register', formData, config);
-                toast.success('Usuário criado com sucesso!');
+                const { invite, message } = response.data;
+                (invite === 'accepted' ? toast.success : toast.error)(message);
                 onSaveSuccess(response.data.user, 'create');
             }
             onClose();
