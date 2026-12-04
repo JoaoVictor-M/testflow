@@ -1,6 +1,7 @@
-import { useState, useContext, useId, useRef } from 'react';
+import { useState, useContext, useEffect, useId, useRef } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import { useLocation, useNavigate } from 'react-router-dom';
+import api from '../api';
 import ReleaseNotes from '../components/ReleaseNotes';
 import DeveloperCreditsModal from '../components/DeveloperCreditsModal';
 import { APP_VERSION } from '../version';
@@ -19,6 +20,20 @@ const Login = () => {
     const [statusMessage, setStatusMessage] = useState(() => location.state?.resetSuccessMessage || '');
     const { login, sessionNotice, clearSessionNotice } = useContext(AuthContext) || {};
     const navigate = useNavigate();
+
+    // Instalação nova: ainda não há conta, só a primeira configuração.
+    useEffect(() => {
+        let active = true;
+        (async () => {
+            try {
+                const { data } = await api.get('/setup/status');
+                if (active && data?.required) navigate('/setup', { replace: true });
+            } catch {
+                // Sem resposta, a tela de login continua valendo.
+            }
+        })();
+        return () => { active = false; };
+    }, [navigate]);
 
     const handleSubmit = async (e) => {
         e.preventDefault();

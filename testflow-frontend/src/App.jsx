@@ -22,6 +22,7 @@ const EmailSettings = lazy(() => import('./pages/EmailSettings'))
 const AuditLogsPage = lazy(() => import('./pages/AuditLogsPage'))
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'))
 const ResetPassword = lazy(() => import('./pages/ResetPassword'))
+const SetupPage = lazy(() => import('./pages/SetupPage'))
 
 // --- ÍCONES ---
 const ChevronDownIcon = () => (
@@ -226,7 +227,7 @@ function Navbar() {
 
 function AppContent() {
   const location = useLocation();
-  const isPublicPage = ['/login', '/forgot-password', '/reset-password'].some(path => location.pathname.startsWith(path));
+  const isPublicPage = ['/login', '/setup', '/forgot-password', '/reset-password'].some(path => location.pathname.startsWith(path));
   const [showCreditsModal, setShowCreditsModal] = useState(false);
 
 
@@ -247,6 +248,7 @@ function AppContent() {
             }>
               <Routes>
                 <Route path="/login" element={<Login />} />
+                <Route path="/setup" element={<SetupPage />} />
                 <Route path="/forgot-password" element={<ForgotPassword />} />
                 <Route path="/reset-password/:token" element={<ResetPassword />} />
 
