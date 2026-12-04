@@ -41,7 +41,7 @@ Os parâmetros e as respostas de cada rota estão em `server.js`.
 | `/health`, `/ready` | Saúde da API e do MongoDB, sem login. |
 | `/api/auth` | Login, cadastro de usuário, recuperação e redefinição de senha. |
 | `/api/users` | Listar, editar, excluir, importar usuários e gerar nome de usuário. |
-| `/api/projects` | Listar, criar (ou duplicar com `sourceId`), editar e excluir projetos. |
+| `/api/projects` | Listar, criar, editar e excluir projetos. |
 | `/api/demandas` | Listar, criar, editar e excluir demandas; enviar, baixar e excluir evidências. |
 | `/api/scenarios` | Listar, criar, editar e excluir cenários; `PATCH .../status` registra o resultado. |
 | `/api/tags`, `/api/responsaveis`, `/api/versions`, `/api/servers` | Listas usadas nos formulários. |

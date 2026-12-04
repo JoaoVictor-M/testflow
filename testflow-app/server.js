@@ -682,68 +682,12 @@ app.get('/api/projects', authMiddleware, async (req, res) => {
     }
 });
 
-app.post('/api/projects', authMiddleware, roleMiddleware(['admin', 'analyst']), acceptBody({ ...PROJECT_FIELDS, sourceId: 'id' }), async (req, res) => {
+app.post('/api/projects', authMiddleware, roleMiddleware(['admin', 'analyst']), acceptBody(PROJECT_FIELDS), async (req, res) => {
     try {
         const newProject = new Project(await resolveProjectNames(req.body));
         const savedProject = await newProject.save();
         const newLean = await Project.findById(savedProject._id).lean();
-        let summary = null;
-        if (req.body.sourceId) {
-            const originalProject = await Project.findById(req.body.sourceId);
-            summary = `Duplicado a partir do projeto: ${originalProject ? originalProject.title : req.body.sourceId}`;
-        }
-        await logAudit('CREATE', 'Project', savedProject._id, req.user.userId, { new: cleanAuditData(newLean), summary });
-
-        // DEEP CLONE LOGIC
-        if (req.body.sourceId) {
-            const sourceId = req.body.sourceId;
-            logger.info('Duplicando demandas do projeto', { sourceId: isValidMongoId(sourceId) ? sourceId : undefined, targetId: savedProject._id });
-
-            const demandas = await Demanda.find({ project: sourceId }).lean();
-            for (const dem of demandas) {
-                // const responsavelIdsDemanda = await findOrCreateResponsaveis(dem.responsaveis.map(r => r.name)); // Unused and potentially incorrect
-
-                // Check if we need to ensure uniqueness or just copy
-                // For simplicity, we copy. Frontend logic added " (Cópia)" to Project title only.
-                // We usually want exact copies of children unless uniqueness is enforced by DB index.
-                // DemandaId might be unique?
-                // Let's assume typical flow: user clones project, we copy everything.
-
-                const newDem = new Demanda({
-                    demandaId: dem.demandaId, // Use original or maybe append COPY? Let's keep original for now unless it errors.
-                    nome: dem.nome,
-                    tempoEstimado: dem.tempoEstimado,
-                    linkDemanda: dem.linkDemanda,
-                    status: dem.status, // Copy status? Yes.
-                    project: savedProject._id,
-                    responsaveis: dem.responsaveis // Assuming IDs are compatible or we need to re-fetch/map. 
-                    // Wait, findOrCreateResponsaveis expects names. 
-                    // 'dem.responsaveis' in find result is Array of ObjectIds if not populated, or Objects if populated.
-                    // The previous query `Demanda.find({})` does NOT autopopulate unless we say so.
-                    // Let's check `Demanda` schema usage. Ideally we just copy the array of IDs.
-                });
-
-                // Correct way to copy array of ObjectIds:
-                newDem.responsaveis = dem.responsaveis;
-
-                const savedDem = await newDem.save();
-
-                // Clone Scenarios
-                const scenarios = await Scenario.find({ demanda: dem._id }).lean();
-                for (const scen of scenarios) {
-                    const newScen = new Scenario({
-                        title: scen.title,
-                        description: scen.description,
-                        steps: scen.steps,
-                        expectedResult: scen.expectedResult,
-                        demanda: savedDem._id,
-                        status: scen.status,
-                        mantisLink: scen.mantisLink
-                    });
-                    await newScen.save();
-                }
-            }
-        }
+        await logAudit('CREATE', 'Project', savedProject._id, req.user.userId, { new: cleanAuditData(newLean) });
 
         const populatedProject = await Project.findById(savedProject._id)
             .populate('tags')
@@ -863,7 +807,7 @@ app.post('/api/config/allowlist', authMiddleware, roleMiddleware(['admin']), asy
     }
 });
 
-app.post('/api/demandas', authMiddleware, roleMiddleware(['admin', 'analyst']), acceptBody({ ...DEMANDA_FIELDS, sourceId: 'id' }), async (req, res) => {
+app.post('/api/demandas', authMiddleware, roleMiddleware(['admin', 'analyst']), acceptBody(DEMANDA_FIELDS), async (req, res) => {
     try {
         if (!await validateLinkDemanda(req.body.linkDemanda)) {
             return res.status(400).json({ message: 'URL de demanda não permitida pela allowlist configurada.' });
@@ -880,31 +824,7 @@ app.post('/api/demandas', authMiddleware, roleMiddleware(['admin', 'analyst']), 
         });
         const savedDemanda = await newDemanda.save();
         const newLean = await Demanda.findById(savedDemanda._id).lean();
-        let summary = null;
-        if (req.body.sourceId) {
-            const originalDemanda = await Demanda.findById(req.body.sourceId);
-            summary = `Duplicado a partir da demanda: ${originalDemanda ? originalDemanda.nome : req.body.sourceId}`;
-        }
-        await logAudit('CREATE', 'Demanda', savedDemanda._id, req.user.userId, { new: cleanAuditData(newLean), summary });
-
-        // DEEP CLONE LOGIC
-        if (req.body.sourceId) {
-            const sourceId = req.body.sourceId;
-            logger.info('Duplicando cenários da demanda', { sourceId: isValidMongoId(sourceId) ? sourceId : undefined, targetId: savedDemanda._id });
-            const scenarios = await Scenario.find({ demanda: sourceId }).lean();
-            for (const scen of scenarios) {
-                const newScen = new Scenario({
-                    title: scen.title,
-                    description: scen.description,
-                    steps: scen.steps,
-                    expectedResult: scen.expectedResult,
-                    demanda: savedDemanda._id,
-                    status: scen.status,
-                    mantisLink: scen.mantisLink
-                });
-                await newScen.save();
-            }
-        }
+        await logAudit('CREATE', 'Demanda', savedDemanda._id, req.user.userId, { new: cleanAuditData(newLean) });
 
         const populatedDemanda = await Demanda.findById(savedDemanda._id).populate('responsaveis');
         res.status(201).json(populatedDemanda);

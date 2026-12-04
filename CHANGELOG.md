@@ -24,6 +24,9 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e es
 - Inicialização de administrador via hash bcrypt fornecido por ambiente (`TESTFLOW_ADMIN_PASSWORD_HASH`), sem credenciais padrão no repositório.
 - Configuração de origem pública do Nginx (`NGINX_PUBLIC_ORIGIN` / `FRONTEND_URL`) e preparação automática de permissões de evidências no Compose.
 
+### Removido
+- Duplicação de projetos e de demandas, na interface e na API (`sourceId` passa a ser recusado). Só cenários podem ser duplicados; registros já existentes não mudam.
+
 ## [1.0.1] - 2026-03-30
 
 ### Alterado
