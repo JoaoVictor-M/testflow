@@ -21,6 +21,13 @@ const hashCode = (code) => crypto.createHash('sha256')
     .update(code.toUpperCase().replace(/[^A-Z0-9]/g, ''))
     .digest('hex');
 
+// Comparação em tempo constante, feita aqui e não na consulta ao banco.
+const matchesCode = (code, codeHash = '') => {
+    const expected = Buffer.from(codeHash, 'hex');
+    const actual = Buffer.from(hashCode(code), 'hex');
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+};
+
 const markCompleted = () => SetupState.updateOne(
     { _id: STATE_ID },
     { $min: { completedAt: new Date() }, $unset: { codeHash: '', codeExpiresAt: '' } },
@@ -52,10 +59,10 @@ const issueSetupCode = async () => {
 // O código só é gasto quando a conta é gravada: uma falha antes disso permite tentar de novo.
 const createFirstAdmin = async ({ name, email, password, code }) => {
     if (await isSetupCompleted()) return { outcome: 'completed' };
-    const authorized = await SetupState.exists({
-        _id: STATE_ID, codeHash: hashCode(code), codeExpiresAt: { $gt: new Date() }
-    });
-    if (!authorized) return { outcome: 'invalidCode' };
+    const state = await SetupState.findById(STATE_ID).lean();
+    if (!(state?.codeExpiresAt > new Date()) || !matchesCode(code, state.codeHash)) {
+        return { outcome: 'invalidCode' };
+    }
 
     const admin = new User({ _id: FIRST_ADMIN_ID, name, email, password, role: 'admin' });
     try {

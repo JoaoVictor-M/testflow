@@ -83,6 +83,16 @@ describe('primeira configuração administrativa', () => {
         assert.equal(counter.count, 1);
     });
 
+    test('código de tamanho diferente é recusado sem erro, enviado ou guardado', async () => {
+        const code = await issueSetupCode();
+        for (const wrong of [code.slice(0, -1), `${code}A`]) {
+            assert.equal((await submit(form(wrong))).status, 403);
+        }
+        await SetupState.updateOne({ _id: 'setup' }, { $set: { codeHash: 'abcd' } });
+        assert.equal((await submit(form(code))).status, 403);
+        assert.equal(await countUsers(), 0);
+    });
+
     test('o código não fica guardado em claro', async () => {
         const code = await issueSetupCode();
         const stored = JSON.stringify(await SetupState.collection.findOne({}));
