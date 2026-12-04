@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const nodemailer = require('nodemailer');
 const SystemConfig = require('../models/SystemConfig');
-const PendingEmail = require('../models/PendingEmail');
+const { fakeQueue } = require('./support/queue');
 const { logger, createLogger } = require('../utils/logger');
 
 test('SMTP desativa depuração e não registra destinatário, link, credencial ou HTML', async (t) => {
@@ -18,7 +18,7 @@ test('SMTP desativa depuração e não registra destinatário, link, credencial 
         options = settings;
         return { sendMail: async () => { throw new Error('synthetic-secret synthetic-link synthetic-html'); } };
     });
-    t.mock.method(PendingEmail, 'create', async () => {});
+    fakeQueue(t.mock);
     const { sendInviteEmail } = require('../services/emailService');
     await sendInviteEmail('to@example.test', 'synthetic-user', 'Synthetic', 'https://example.test/synthetic-link');
     assert.equal(options.logger, false);

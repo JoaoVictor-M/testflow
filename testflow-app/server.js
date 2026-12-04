@@ -353,6 +353,12 @@ app.post('/api/setup', setupLimiter, acceptBody(SETUP_FIELDS, Object.keys(SETUP_
     }
 });
 
+const INVITE_MESSAGES = {
+    accepted: 'Conta criada. O servidor SMTP aceitou o convite; a entrega na caixa de entrada não é garantida.',
+    pending: 'Conta criada. O convite está pendente de envio e será tentado novamente.',
+    failed: 'Conta criada, mas o convite não pôde ser preparado. Solicite a redefinição de senha.'
+};
+
 const GENERIC_RECOVERY_MESSAGE = 'Se os dados estiverem corretos, um email de recuperação será enviado.';
 
 app.post('/api/auth/forgot-password', forgotPasswordLimiter, acceptBody({ username: 'text', email: 'text' }), async (req, res) => {
@@ -500,12 +506,16 @@ app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), accept
         // Generate Link
         const setupLink = `${httpOriginConfig.publicUrl}/reset-password/${token}`;
 
-        // Send email (failed email should not rollback user creation, but log error)
-        sendInviteEmail(newUser.email, newUser.username, newUser.name, setupLink)
-            .catch(err => logger.error('Falha ao enviar email de convite', { err }));
+        // A falha no convite não desfaz a conta; a resposta diz o que aconteceu com ele.
+        const invite = await sendInviteEmail(newUser.email, newUser.username, newUser.name, setupLink)
+            .catch(err => {
+                logger.error('Falha ao enviar email de convite', { err });
+                return 'failed';
+            });
 
         res.status(201).json({
-            message: 'Usuário criado com sucesso. Link de definição de senha enviado por email.',
+            message: INVITE_MESSAGES[invite],
+            invite,
             user: { _id: newUser._id, username: newUser.username, name: newUser.name, role: newUser.role, email: newUser.email }
         });
     } catch (error) {
@@ -1294,7 +1304,7 @@ app.put('/api/config/email', authMiddleware, roleMiddleware(['admin']), acceptBo
         const newLog = { ...newSettings, pass: PASSWORD_MASK };
         await logAudit('UPDATE', 'SystemConfig', updatedConfig._id, req.user.userId, { old: oldLog, new: newLog });
 
-        emailService.reloadConfig();
+        emailService.flushQueue().catch(err => logger.error('Email: falha ao processar a fila', { err }));
 
         res.json({ message: 'Configurações de email salvas. O envio não foi testado.' });
     } catch (error) {
@@ -1715,6 +1725,8 @@ const start = () => {
         });
     });
 
+    const stopQueueWorker = emailService.startQueueWorker();
+
     const shutdown = createGracefulShutdown({
         server,
         closeDatabase: async () => {
@@ -1723,7 +1735,10 @@ const start = () => {
             }
         },
         setDraining,
-        stopReconnect: () => mongoConnector.stop(),
+        stopReconnect: () => {
+            mongoConnector.stop();
+            stopQueueWorker();
+        },
         timeoutMs: runtimeConfig.shutdownTimeoutMs,
         logger,
     });

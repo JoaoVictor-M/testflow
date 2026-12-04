@@ -4,8 +4,8 @@ const path = require('node:path');
 const { after, afterEach, before, describe, mock, test } = require('node:test');
 const { promisify } = require('node:util');
 const SystemConfig = require('../models/SystemConfig');
-const PendingEmail = require('../models/PendingEmail');
 const { logger } = require('../utils/logger');
+const { fakeQueue } = require('./support/queue');
 const { createCertificates, startSmtpServer } = require('./support/smtp');
 const { sendResetPasswordEmail, sendTestEmail } = require('../services/emailService');
 
@@ -16,12 +16,12 @@ describe('conexão SMTP', () => {
     let certificates;
     let server;
     let settings;
-    const queued = [];
+    let queued;
 
     before(() => {
         certificates = createCertificates();
         mock.method(SystemConfig, 'findOne', async () => (settings ? { value: settings } : null));
-        mock.method(PendingEmail, 'create', async (email) => queued.push(email));
+        queued = fakeQueue(mock);
         for (const level of ['info', 'warn', 'error']) mock.method(logger, level, () => {});
     });
 

@@ -24,7 +24,7 @@ describe('configuração de e-mail', () => {
         ({ admin, analyst, viewer } = await createProfiles());
         process.env.SMTP_ALLOWED_HOSTS = ALLOWED;
         // Salvar não pode abrir conexão neste teste.
-        mock.method(emailService, 'reloadConfig', async () => {});
+        mock.method(emailService, 'flushQueue', async () => {});
     });
 
     after(dropAndDisconnect);
