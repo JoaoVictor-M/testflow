@@ -64,6 +64,8 @@ services:
       - SHUTDOWN_TIMEOUT_MS=${SHUTDOWN_TIMEOUT_MS:-10000}
       - AUDIT_MAX_LIMIT=${AUDIT_MAX_LIMIT:-100}
       - FRONTEND_URL=${FRONTEND_URL:-https://localhost/testflow}
+      - NODE_EXTRA_CA_CERTS=${SMTP_CA_FILE:+/etc/testflow/smtp-ca.pem}
+      - SMTP_ALLOWED_HOSTS=${SMTP_ALLOWED_HOSTS:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
       - JWT_SECRET=${JWT_SECRET:-}
       - TRUST_PROXY_HOPS=${TRUST_PROXY_HOPS:-1}
@@ -75,6 +77,13 @@ services:
     volumes:
       - ./evidencias_testes:/evidencias_testes
       - backend-config:/var/lib/testflow
+      # CA of a private SMTP server (SMTP_CA_FILE in .env); empty when unset.
+      - type: bind
+        source: ${SMTP_CA_FILE:-/dev/null}
+        target: /etc/testflow/smtp-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       mongodb-service:
         condition: service_healthy

@@ -46,7 +46,7 @@ Os parâmetros e as respostas de cada rota estão em `server.js`.
 | `/api/scenarios` | Listar, criar, editar e excluir cenários; `PATCH .../status` registra o resultado. |
 | `/api/tags`, `/api/responsaveis`, `/api/versions`, `/api/servers` | Listas usadas nos formulários. |
 | `/api/stats` | Números do painel. |
-| `/api/config` | Servidor de e-mail (SMTP) e URLs permitidas para links de demandas; escrita só do `admin`. |
+| `/api/config` | Servidor de e-mail (SMTP), com envio de teste, e URLs permitidas para links de demandas; escrita só do `admin`. |
 | `/api/audit` | Registro de criações, edições e exclusões; só o `admin`. |
 | `/api/system` | Versão instalada. |
 

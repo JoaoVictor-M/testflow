@@ -32,7 +32,8 @@ const authMiddleware = require('./middleware/authMiddleware');
 const roleMiddleware = require('./middleware/roleMiddleware');
 const { acceptBody, acceptQuery, contractError, requireIds } = require('./middleware/inputContract');
 const SystemConfig = require('./models/SystemConfig');
-const { sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail, reloadConfig } = require('./services/emailService');
+const emailService = require('./services/emailService');
+const { sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail } = emailService;
 const crypto = require('crypto');
 const multer = require('multer');
 const fs = require('fs');
@@ -1230,53 +1231,58 @@ app.get('/api/stats', authMiddleware, acceptQuery({ projectId: 'id', responsavel
 
 
 
+const PASSWORD_MASK = '********';
+const EMAIL_FIELDS = { host: 'text', port: 'port', user: 'text', pass: 'text', secure: 'flag', from: 'text' };
+
+const EMAIL_TEST_MESSAGES = {
+    accepted: 'O servidor SMTP aceitou a mensagem de teste para o seu e-mail. A entrega na caixa de entrada não é garantida.',
+    not_allowed: 'Servidor ou porta SMTP não permitido. Peça ao operador para incluí-lo em SMTP_ALLOWED_HOSTS.',
+    not_configured: 'SMTP não configurado. Salve o servidor antes de testar.',
+    tls: 'Falha de TLS: o certificado não é confiável ou o servidor não oferece conexão criptografada.',
+    auth: 'O servidor SMTP recusou o usuário ou a senha.',
+    connection: 'Não foi possível conectar ao servidor SMTP. Confira o host e a porta.',
+    rejected: 'O servidor SMTP recusou o remetente, o destinatário ou a mensagem.'
+};
+
+const environmentEmailSettings = () => ({
+    host: process.env.SMTP_HOST || '',
+    port: process.env.SMTP_PORT || '',
+    user: process.env.SMTP_USER || '',
+    pass: process.env.SMTP_PASS,
+    secure: process.env.SMTP_SECURE === 'true',
+    from: process.env.EMAIL_FROM || ''
+});
+
 app.get('/api/config/email', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
         const config = await SystemConfig.findOne({ key: 'email_settings' });
-        let value = config ? config.value : {};
-
-        // Mask password
-        if (value.pass) {
-            value.pass = '********';
-        }
-
-        // If no config in DB, return env vars (masked)
-        if (!config) {
-            value = {
-                host: process.env.SMTP_HOST || '',
-                port: process.env.SMTP_PORT || '',
-                user: process.env.SMTP_USER || '',
-                pass: process.env.SMTP_PASS ? '********' : '',
-                secure: process.env.SMTP_SECURE === 'true',
-                from: process.env.EMAIL_FROM || ''
-            };
-        }
-
-        res.json(value);
+        const { host, port, user, pass, secure, from } = config ? config.value : environmentEmailSettings();
+        res.json({ host, port, user, pass: pass ? PASSWORD_MASK : '', secure, from });
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        logger.error('Erro ao ler a configuração de e-mail', { err: error });
+        res.status(500).json({ message: 'Erro ao carregar a configuração de e-mail.' });
     }
 });
 
-app.put('/api/config/email', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+app.put('/api/config/email', authMiddleware, roleMiddleware(['admin']), acceptBody(EMAIL_FIELDS), async (req, res) => {
     try {
         const { host, port, user, pass, secure, from } = req.body;
-
-        // Prepare object to save
-        let newSettings = { host, port, user, secure, from };
-        const existing = await SystemConfig.findOne({ key: 'email_settings' });
-
-        // Check if password is being updated
-        if (pass && pass !== '********') {
-            newSettings.pass = pass;
-        } else {
-            // Retain existing password if available
-            if (existing && existing.value.pass) {
-                newSettings.pass = existing.value.pass;
-            } else {
-                newSettings.pass = process.env.SMTP_PASS;
-            }
+        if (!emailService.isServerAllowed({ host, port, secure })) {
+            return res.status(400).json({ message: EMAIL_TEST_MESSAGES.not_allowed });
         }
+        const existing = await SystemConfig.findOne({ key: 'email_settings' });
+        const saved = existing?.value ?? {};
+        const typed = pass && pass !== PASSWORD_MASK ? pass : undefined;
+        const sameServer = (host || process.env.SMTP_HOST || '') === (saved.host || process.env.SMTP_HOST || '');
+
+        // A senha guardada pertence a um servidor: outro servidor não a recebe sem ser digitada.
+        if (!typed && !sameServer && user && (saved.pass || process.env.SMTP_PASS)) {
+            return res.status(400).json({ message: 'Informe a senha novamente ao mudar o servidor SMTP.' });
+        }
+
+        const newSettings = { host, port, user, secure, from };
+        const password = typed ?? (sameServer ? saved.pass : undefined);
+        if (password) newSettings.pass = password;
 
         const updatedConfig = await SystemConfig.findOneAndUpdate(
             { key: 'email_settings' },
@@ -1284,15 +1290,30 @@ app.put('/api/config/email', authMiddleware, roleMiddleware(['admin']), async (r
             { upsert: true, new: true }
         );
 
-        const oldLog = existing ? { ...existing.value, pass: '********' } : {};
-        const newLog = { ...newSettings, pass: '********' };
+        const oldLog = existing ? { ...saved, pass: PASSWORD_MASK } : {};
+        const newLog = { ...newSettings, pass: PASSWORD_MASK };
         await logAudit('UPDATE', 'SystemConfig', updatedConfig._id, req.user.userId, { old: oldLog, new: newLog });
 
-        if (reloadConfig) reloadConfig();
+        emailService.reloadConfig();
 
-        res.json({ message: 'Configurações de email atualizadas com sucesso.' });
+        res.json({ message: 'Configurações de email salvas. O envio não foi testado.' });
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        logger.error('Erro ao salvar a configuração de e-mail', { err: error });
+        res.status(500).json({ message: 'Erro ao salvar a configuração de e-mail.' });
+    }
+});
+
+const EMAIL_TEST_STATUS = { accepted: 200, not_allowed: 400 };
+
+// O destino é sempre o e-mail de quem pede: a rota não serve para enviar a terceiros.
+app.post('/api/config/email/test', authMiddleware, roleMiddleware(['admin']), acceptBody({}), async (req, res) => {
+    try {
+        const account = await User.findById(req.user.userId, 'email');
+        const result = await emailService.sendTestEmail(account.email);
+        res.status(EMAIL_TEST_STATUS[result] ?? 422).json({ result, message: EMAIL_TEST_MESSAGES[result] });
+    } catch (error) {
+        logger.error('Erro no teste de e-mail', { err: error });
+        res.status(500).json({ message: 'Erro ao testar o envio de e-mail.' });
     }
 });
 

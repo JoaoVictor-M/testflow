@@ -5,40 +5,64 @@ require('dotenv').config({ quiet: true }); // o aviso do dotenv não é JSON
 
 let transporter = null;
 
+// Prazos curtos: o teste de configuração responde antes do limite do proxy.
+const TIMEOUTS = { connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000 };
+
+// Priority: DB > Env. As credenciais do ambiente valem só para o servidor do ambiente.
+const resolveSettings = (saved = {}) => {
+    const host = saved.host || process.env.SMTP_HOST;
+    const env = host === process.env.SMTP_HOST ? process.env : {};
+    const secure = saved.secure ?? (process.env.SMTP_SECURE === 'true');
+    return {
+        host,
+        // A porta conferida na lista é a mesma usada na conexão.
+        port: Number(saved.port || process.env.SMTP_PORT || (secure ? 465 : 587)),
+        secure,
+        user: saved.user || env.SMTP_USER,
+        pass: saved.pass || env.SMTP_PASS,
+        from: saved.from || process.env.EMAIL_FROM
+    };
+};
+
+const serverId = ({ host, port }) => `${host}:${port}`.toLowerCase();
+
+// Destinos definidos pelo operador; sem a lista, vale só o servidor do ambiente.
+const allowedServers = () => {
+    const listed = process.env.SMTP_ALLOWED_HOSTS?.trim();
+    if (listed) return listed.split(',').map((entry) => entry.trim().toLowerCase());
+    return process.env.SMTP_HOST ? [serverId(resolveSettings())] : [];
+};
+
+// Sem servidor não há conexão a barrar.
+const isServerAllowed = (saved) => {
+    const settings = resolveSettings(saved);
+    return !settings.host || allowedServers().includes(serverId(settings));
+};
+
+const readSavedSettings = async () => (await SystemConfig.findOne({ key: 'email_settings' }))?.value;
+
+// null quando não há servidor configurado ou ele está fora da lista.
+const buildTransport = (saved) => {
+    const { host, port, secure, user, pass, from } = resolveSettings(saved);
+    if (!host || !isServerAllowed(saved)) return null;
+
+    // Conexão sempre cifrada: TLS desde o início (secure) ou STARTTLS obrigatório. O certificado
+    // é validado; uma CA própria entra por NODE_EXTRA_CA_CERTS.
+    const options = { host, port, secure, requireTLS: true, logger: false, debug: false, ...TIMEOUTS };
+
+    // Adiciona autenticação apenas se fornecida
+    if (user) {
+        options.auth = { user, pass };
+    }
+
+    return nodemailer.createTransport(options, { from: from || user || 'noreply@testflow.local' });
+};
+
 const createTransporter = async () => {
     try {
-        const config = await SystemConfig.findOne({ key: 'email_settings' });
-
-        // Priority: DB > Env
-        const host = config?.value?.host || process.env.SMTP_HOST;
-        const port = config?.value?.port || process.env.SMTP_PORT;
-        const secure = config?.value?.secure !== undefined ? config.value.secure : (process.env.SMTP_SECURE === 'true');
-        const user = config?.value?.user || process.env.SMTP_USER;
-        const pass = config?.value?.pass || process.env.SMTP_PASS;
-
-        if (host) {
-            const transportOptions = {
-                host,
-                port,
-                secure,
-                logger: false,
-                debug: false
-            };
-
-            // Adiciona autenticação apenas se fornecida
-            if (user) {
-                transportOptions.auth = { user, pass };
-            }
-
-            transporter = nodemailer.createTransport(transportOptions, {
-                from: config?.value?.from || user || 'noreply@testflow.local' // Default 'from' address
-            });
-
-            logger.info('Email: transporter inicializado', { source: config ? 'database' : 'environment' });
-        } else {
-            logger.warn('Email: servidor SMTP não configurado, nada será enviado');
-            transporter = null;
-        }
+        transporter = buildTransport(await readSavedSettings());
+        if (transporter) logger.info('Email: transporter inicializado');
+        else logger.warn('Email: servidor SMTP não configurado ou fora da lista permitida, nada será enviado');
     } catch (err) {
         logger.error('Email: falha ao inicializar o transporter', { err });
     }
@@ -49,10 +73,32 @@ const getTransporter = async () => {
     return transporter;
 };
 
-const getFromEmail = async () => {
-    const config = await SystemConfig.findOne({ key: 'email_settings' });
-    return config?.value?.from || process.env.EMAIL_FROM;
-}
+const failureReason = (error) => {
+    if (['EAUTH', 'ENOAUTH'].includes(error.code)) return 'auth';
+    if (['EENVELOPE', 'EMESSAGE'].includes(error.code)) return 'rejected';
+    if (error.code === 'ETLS') return 'tls';
+    if (error.code === 'ESOCKET' && /certificate|altnames|ssl|tls/i.test(error.message)) return 'tls';
+    return 'connection';
+};
+
+// Usa a configuração salva agora, sem o cache do processo. Não enfileira.
+const sendTestEmail = async (to) => {
+    const saved = await readSavedSettings();
+    if (!isServerAllowed(saved)) return 'not_allowed';
+    const transport = buildTransport(saved);
+    if (!transport) return 'not_configured';
+    try {
+        await transport.sendMail({
+            to,
+            subject: 'Teste de configuração de e-mail - TestFlow',
+            html: '<p>O servidor SMTP configurado no TestFlow aceitou esta mensagem de teste.</p>'
+        });
+        return 'accepted';
+    } catch (err) {
+        logger.error('Email: falha no envio de teste', { err });
+        return failureReason(err);
+    }
+};
 
 const PendingEmail = require('../models/PendingEmail');
 
@@ -62,8 +108,7 @@ const sendEmail = async (to, subject, html, type = 'generic') => {
     // Internal function to attempt sending
     const attemptSend = async () => {
         if (!transport) throw new Error('Transporter not initialized');
-        const from = await getFromEmail();
-        await transport.sendMail({ from, to, subject, html });
+        await transport.sendMail({ to, subject, html });
     };
 
     try {
@@ -255,6 +300,9 @@ const processQueue = async () => {
         return;
     }
 
+    // A mensagem leva link de acesso: depois de enviada, não fica guardada.
+    await PendingEmail.deleteMany({ status: 'sent' });
+
     const pendingEmails = await PendingEmail.find({ status: { $in: ['pending', 'failed'] }, attempts: { $lt: 5 } });
 
     if (pendingEmails.length === 0) {
@@ -262,20 +310,16 @@ const processQueue = async () => {
     }
 
     logger.info('Email: processando a fila', { pending: pendingEmails.length });
-    const from = await getFromEmail();
 
     for (const email of pendingEmails) {
         try {
             await transport.sendMail({
-                from,
                 to: email.to,
                 subject: email.subject,
                 html: email.html
             });
 
-            email.status = 'sent';
-            email.lastAttempt = Date.now();
-            await email.save();
+            await email.deleteOne();
             logger.info('Email da fila enviado', { type: email.type });
         } catch (err) {
             email.status = 'failed';
@@ -294,4 +338,4 @@ const reloadConfig = async () => {
     processQueue();
 };
 
-module.exports = { sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail, reloadConfig, processQueue };
+module.exports = { isServerAllowed, sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail, sendTestEmail, reloadConfig, processQueue };

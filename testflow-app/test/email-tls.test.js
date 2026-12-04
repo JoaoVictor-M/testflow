@@ -1,48 +1,104 @@
 const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { execFileSync } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
+const { execFile } = require('node:child_process');
 const path = require('node:path');
-const tls = require('node:tls');
+const { after, afterEach, before, describe, mock, test } = require('node:test');
+const { promisify } = require('node:util');
 const SystemConfig = require('../models/SystemConfig');
 const PendingEmail = require('../models/PendingEmail');
+const { logger } = require('../utils/logger');
+const { createCertificates, startSmtpServer } = require('./support/smtp');
+const { sendResetPasswordEmail, sendTestEmail } = require('../services/emailService');
 
-// Certificado autoassinado gerado na hora: nenhuma chave privada fica no repositório.
-const selfSignedCertificate = () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'email-tls-'));
-    try {
-        execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-            '-subj', '/CN=smtp.invalid', '-keyout', path.join(directory, 'key.pem'),
-            '-out', path.join(directory, 'cert.pem')], { stdio: 'ignore' });
-        return {
-            key: fs.readFileSync(path.join(directory, 'key.pem')),
-            cert: fs.readFileSync(path.join(directory, 'cert.pem'))
-        };
-    } finally {
-        fs.rmSync(directory, { recursive: true, force: true });
-    }
-};
+const RECIPIENT = 'recipient@example.test';
+const credentials = { user: 'synthetic-user', pass: 'synthetic-secret', from: 'sender@example.test' };
 
-test('email service refuses an SMTP server whose certificate is not trusted', async (t) => {
-    let completedHandshakes = 0;
-    const server = tls.createServer(selfSignedCertificate(), (socket) => {
-        completedHandshakes += 1;
-        socket.end();
-    });
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    t.after(() => server.close());
-
+describe('conexão SMTP', () => {
+    let certificates;
+    let server;
+    let settings;
     const queued = [];
-    t.mock.method(SystemConfig, 'findOne', async () => ({
-        value: { host: '127.0.0.1', port: server.address().port, secure: true, from: 'sender@example.test' }
-    }));
-    t.mock.method(PendingEmail, 'create', async (email) => queued.push(email));
 
-    const { sendResetPasswordEmail } = require('../services/emailService');
-    await sendResetPasswordEmail('recipient@example.test', 'Test User', 'https://example.test/reset');
+    before(() => {
+        certificates = createCertificates();
+        mock.method(SystemConfig, 'findOne', async () => (settings ? { value: settings } : null));
+        mock.method(PendingEmail, 'create', async (email) => queued.push(email));
+        for (const level of ['info', 'warn', 'error']) mock.method(logger, level, () => {});
+    });
 
-    assert.equal(completedHandshakes, 0);
-    assert.equal(queued.length, 1);
-    assert.match(queued[0].errorLog, /self.signed|certificate|altnames/i);
+    after(() => {
+        mock.restoreAll();
+        certificates.cleanup();
+    });
+
+    afterEach(async () => {
+        await server?.close();
+        server = undefined;
+        settings = undefined;
+        queued.length = 0;
+    });
+
+    const serve = async (options = {}) => {
+        server = await startSmtpServer({ certificates, ...options });
+        settings = { host: '127.0.0.1', port: server.port, secure: false, ...credentials };
+        process.env.SMTP_ALLOWED_HOSTS = `127.0.0.1:${server.port}`;
+    };
+
+    const sent = (command) => server.commands.filter(({ line }) => line.startsWith(command));
+
+    test('não entrega credencial nem mensagem a um certificado em que não confia', async () => {
+        await serve();
+
+        assert.equal(await sendTestEmail(RECIPIENT), 'tls');
+        await sendResetPasswordEmail(RECIPIENT, 'Test User', 'https://example.test/reset');
+
+        assert.equal(queued.length, 1);
+        assert.deepEqual([...sent('AUTH'), ...sent('MAIL')], []);
+    });
+
+    test('exige STARTTLS: servidor sem criptografia não recebe credencial nem mensagem', async () => {
+        await serve({ startTls: false });
+
+        assert.equal(await sendTestEmail(RECIPIENT), 'tls');
+        assert.deepEqual([...sent('AUTH'), ...sent('MAIL')], []);
+    });
+
+    // NODE_EXTRA_CA_CERTS só é lida na partida do Node: o envio de teste roda em outro processo.
+    const sendTrustingCa = async () => {
+        const script = `
+            const SystemConfig = require('./models/SystemConfig');
+            SystemConfig.findOne = async () => ({ value: ${JSON.stringify(settings)} });
+            const { logger } = require('./utils/logger');
+            logger.info = logger.error = () => {};
+            require('./services/emailService').sendTestEmail('${RECIPIENT}').then((result) => process.stdout.write(result));
+        `;
+        const { stdout } = await promisify(execFile)(process.execPath, ['-e', script], {
+            cwd: path.resolve(__dirname, '..'),
+            env: { ...process.env, NODE_EXTRA_CA_CERTS: certificates.caFile }
+        });
+        return stdout;
+    };
+
+    test('aceita o certificado assinado pela CA corporativa informada ao processo', async () => {
+        await serve();
+
+        assert.equal(await sendTrustingCa(), 'accepted');
+        for (const command of ['AUTH', 'MAIL', 'DATA']) {
+            assert.deepEqual(sent(command).map(({ secured }) => secured), [true], command);
+        }
+    });
+
+    test('distingue usuário ou senha recusados', async () => {
+        await serve({ rejectAuth: true });
+
+        assert.equal(await sendTrustingCa(), 'auth');
+        assert.deepEqual(sent('MAIL'), []);
+    });
+
+    test('distingue servidor não configurado e servidor inalcançável', async () => {
+        assert.equal(await sendTestEmail(RECIPIENT), 'not_configured');
+
+        await serve();
+        await server.close();
+        assert.equal(await sendTestEmail(RECIPIENT), 'connection');
+    });
 });
