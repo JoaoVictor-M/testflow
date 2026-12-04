@@ -168,17 +168,21 @@ describe('fluxo de recuperação e redefinição de senha', () => {
             act(() => {
                 helpButton.focus();
             });
-            expect(screen.getByRole('tooltip')).toBeInTheDocument();
+            expect(await screen.findByRole('tooltip')).toBeInTheDocument();
 
             await user.keyboard('{Escape}');
-            expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+            await waitFor(() => {
+                expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+            });
 
             fireEvent.pointerDown(helpButton, { pointerType: 'touch' });
             fireEvent.click(helpButton);
-            expect(screen.getByRole('tooltip')).toBeInTheDocument();
+            expect(await screen.findByRole('tooltip')).toBeInTheDocument();
 
             fireEvent.pointerDown(document.body, { pointerType: 'touch' });
-            expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+            await waitFor(() => {
+                expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+            });
         });
     });
 
@@ -261,23 +265,31 @@ describe('fluxo de recuperação e redefinição de senha', () => {
             const user = userEvent.setup();
 
             const helpButton = await screen.findByRole('button', { name: /Requisitos da senha/i });
+            // Aguarda o foco inicial da tela de redefinição assentar antes de mover o foco para o botão de ajuda.
+            await waitFor(() => {
+                expect(screen.getByLabelText('Nova Senha')).toHaveFocus();
+            });
             expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
 
             act(() => {
                 helpButton.focus();
             });
-            expect(screen.getByRole('tooltip')).toHaveTextContent(/Mínimo 8 caracteres/i);
+            expect(await screen.findByRole('tooltip')).toHaveTextContent(/Mínimo 8 caracteres/i);
 
             await user.keyboard('{Escape}');
-            expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+            await waitFor(() => {
+                expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+            });
 
             fireEvent.pointerDown(helpButton, { pointerType: 'touch' });
             fireEvent.click(helpButton);
-            expect(screen.getByRole('tooltip')).toHaveTextContent(/Mínimo 8 caracteres/i);
+            expect(await screen.findByRole('tooltip')).toHaveTextContent(/Mínimo 8 caracteres/i);
 
             fireEvent.pointerDown(helpButton, { pointerType: 'touch' });
             fireEvent.click(helpButton);
-            expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+            await waitFor(() => {
+                expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+            });
         });
 
         test('sucesso da redefinição navega ao login mantendo o feedback visível e a URL na base /testflow', async () => {
