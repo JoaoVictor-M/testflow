@@ -58,7 +58,10 @@ As portas públicas continuam 80/443 (internas 8080/8443). Não há fallback HTT
 
 ### Envio de e-mail (SMTP)
 
-O servidor é configurado pelo `admin` em **Configurações Globais** (ou por `SMTP_*` no ambiente). A conexão é sempre
+O operador define em `SMTP_ALLOWED_HOSTS`, no `.env`, os destinos permitidos como `host:porta` separados por vírgula
+(ex.: `smtp.example.com:587`); depois de mudar, recrie o backend. O `admin` escolhe um deles em **Configurações
+Globais**. Sem a lista, só vale o par `SMTP_HOST`/`SMTP_PORT` do ambiente do backend, que o Compose não repassa: na
+pilha Docker, informe `SMTP_ALLOWED_HOSTS`, inclusive ao atualizar uma instalação que já envia e-mail. A conexão é sempre
 cifrada: TLS desde o início (porta 465, opção **Usar conexão segura**) ou STARTTLS obrigatório (porta 587), com o
 certificado validado. Servidor sem TLS ou com certificado não confiável não recebe mensagem nem senha. Para uma CA
 própria, salve o certificado público dela em PEM, aponte `SMTP_CA_FILE` no `.env` e recrie o backend. Ao atualizar uma

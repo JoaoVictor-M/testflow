@@ -10,6 +10,8 @@ const emailService = require('../services/emailService');
 const URL = '/api/config/email';
 const MASK = '********';
 const SECRET = 'synthetic-smtp-secret';
+const ALLOWED = ['smtp.invalid:587', 'smtp.invalid:465', 'other.invalid:587', 'relay.invalid:587',
+    'env.invalid:587', '127.0.0.1:1'].join(',');
 const settings = { host: 'smtp.invalid', port: '587', user: 'mailer', pass: SECRET, secure: false, from: 'mail@example.test' };
 
 describe('configuração de e-mail', () => {
@@ -20,6 +22,7 @@ describe('configuração de e-mail', () => {
     before(async () => {
         await connectTo('testflow-test-email-config');
         ({ admin, analyst, viewer } = await createProfiles());
+        process.env.SMTP_ALLOWED_HOSTS = ALLOWED;
         // Salvar não pode abrir conexão neste teste.
         mock.method(emailService, 'reloadConfig', async () => {});
     });
@@ -40,7 +43,8 @@ describe('configuração de e-mail', () => {
 
         const read = await call('get', URL, admin.token);
         assert.deepEqual(read.body, { ...settings, pass: MASK });
-        const audit = await AuditLog.find({ entityType: 'SystemConfig' }).lean();
+        const audit = await AuditLog.find({ entity: 'SystemConfig' }).lean();
+        assert.equal(audit.length, 1);
         assert.equal(JSON.stringify([saved.body, read.body, audit]).includes(SECRET), false);
     });
 
@@ -94,6 +98,58 @@ describe('configuração de e-mail', () => {
 
         await SystemConfig.deleteMany({});
         assert.equal((await save({ ...settings, pass: MASK })).status, 400);
+    });
+
+    test('só aceita servidor e porta definidos pelo operador', async () => {
+        for (const body of [
+            { ...settings, host: '127.0.0.1', port: '6379' },
+            { ...settings, port: '25' },
+            { ...settings, host: 'smtp.invalid.example' }
+        ]) {
+            const refused = await save(body);
+            assert.equal(refused.status, 400, JSON.stringify(body));
+            assert.match(refused.body.message, /SMTP_ALLOWED_HOSTS/);
+        }
+        assert.equal(await stored(), undefined);
+        assert.equal((await save({ ...settings, host: 'SMTP.invalid', port: 465 })).status, 200);
+    });
+
+    test('sem a lista, só o servidor e a porta do ambiente são aceitos', async (t) => {
+        process.env.SMTP_ALLOWED_HOSTS = '';
+        t.after(() => {
+            process.env.SMTP_ALLOWED_HOSTS = ALLOWED;
+            process.env.SMTP_HOST = '';
+            delete process.env.SMTP_PORT;
+        });
+
+        assert.equal((await save(settings)).status, 400);
+
+        process.env.SMTP_HOST = 'env.invalid';
+        process.env.SMTP_PORT = '2525';
+        assert.equal((await save({ ...settings, host: 'env.invalid', port: '587' })).status, 400);
+        assert.equal((await save({ ...settings, host: 'env.invalid', port: '2525' })).status, 200);
+    });
+
+    test('teste com servidor salvo fora da lista responde 400 sem conectar', async (t) => {
+        await SystemConfig.create({ key: 'email_settings', value: { ...settings, host: '127.0.0.1', port: '6379' } });
+        const transport = t.mock.method(require('nodemailer'), 'createTransport');
+
+        const response = await call('post', `${URL}/test`, admin.token).send({});
+
+        assert.equal(response.status, 400);
+        assert.equal(response.body.result, 'not_allowed');
+        assert.equal(transport.mock.callCount(), 0);
+    });
+
+    test('falha de conexão no teste não devolve detalhe de rede', async () => {
+        await SystemConfig.create({ key: 'email_settings', value: { ...settings, host: '127.0.0.1', port: 1 } });
+
+        const response = await call('post', `${URL}/test`, admin.token).send({});
+
+        assert.equal(response.status, 422);
+        assert.deepEqual(Object.keys(response.body).sort(), ['message', 'result']);
+        assert.equal(response.body.result, 'connection');
+        assert.doesNotMatch(JSON.stringify(response.body), /127\.0\.0\.1|ECONN|ESOCKET/);
     });
 
     test('só o administrador envia o teste, e só para o próprio e-mail', async (t) => {

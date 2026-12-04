@@ -12,21 +12,39 @@ const TIMEOUTS = { connectionTimeout: 10000, greetingTimeout: 10000, socketTimeo
 const resolveSettings = (saved = {}) => {
     const host = saved.host || process.env.SMTP_HOST;
     const env = host === process.env.SMTP_HOST ? process.env : {};
+    const secure = saved.secure ?? (process.env.SMTP_SECURE === 'true');
     return {
         host,
-        port: saved.port || process.env.SMTP_PORT,
-        secure: saved.secure ?? (process.env.SMTP_SECURE === 'true'),
+        // A porta conferida na lista é a mesma usada na conexão.
+        port: Number(saved.port || process.env.SMTP_PORT || (secure ? 465 : 587)),
+        secure,
         user: saved.user || env.SMTP_USER,
         pass: saved.pass || env.SMTP_PASS,
         from: saved.from || process.env.EMAIL_FROM
     };
 };
 
-// null quando não há servidor configurado.
-const buildTransport = async () => {
-    const config = await SystemConfig.findOne({ key: 'email_settings' });
-    const { host, port, secure, user, pass, from } = resolveSettings(config?.value);
-    if (!host) return null;
+const serverId = ({ host, port }) => `${host}:${port}`.toLowerCase();
+
+// Destinos definidos pelo operador; sem a lista, vale só o servidor do ambiente.
+const allowedServers = () => {
+    const listed = process.env.SMTP_ALLOWED_HOSTS?.trim();
+    if (listed) return listed.split(',').map((entry) => entry.trim().toLowerCase());
+    return process.env.SMTP_HOST ? [serverId(resolveSettings())] : [];
+};
+
+// Sem servidor não há conexão a barrar.
+const isServerAllowed = (saved) => {
+    const settings = resolveSettings(saved);
+    return !settings.host || allowedServers().includes(serverId(settings));
+};
+
+const readSavedSettings = async () => (await SystemConfig.findOne({ key: 'email_settings' }))?.value;
+
+// null quando não há servidor configurado ou ele está fora da lista.
+const buildTransport = (saved) => {
+    const { host, port, secure, user, pass, from } = resolveSettings(saved);
+    if (!host || !isServerAllowed(saved)) return null;
 
     // Conexão sempre cifrada: TLS desde o início (secure) ou STARTTLS obrigatório. O certificado
     // é validado; uma CA própria entra por NODE_EXTRA_CA_CERTS.
@@ -42,9 +60,9 @@ const buildTransport = async () => {
 
 const createTransporter = async () => {
     try {
-        transporter = await buildTransport();
+        transporter = buildTransport(await readSavedSettings());
         if (transporter) logger.info('Email: transporter inicializado');
-        else logger.warn('Email: servidor SMTP não configurado, nada será enviado');
+        else logger.warn('Email: servidor SMTP não configurado ou fora da lista permitida, nada será enviado');
     } catch (err) {
         logger.error('Email: falha ao inicializar o transporter', { err });
     }
@@ -65,7 +83,9 @@ const failureReason = (error) => {
 
 // Usa a configuração salva agora, sem o cache do processo. Não enfileira.
 const sendTestEmail = async (to) => {
-    const transport = await buildTransport();
+    const saved = await readSavedSettings();
+    if (!isServerAllowed(saved)) return 'not_allowed';
+    const transport = buildTransport(saved);
     if (!transport) return 'not_configured';
     try {
         await transport.sendMail({
@@ -318,4 +338,4 @@ const reloadConfig = async () => {
     processQueue();
 };
 
-module.exports = { sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail, sendTestEmail, reloadConfig, processQueue };
+module.exports = { isServerAllowed, sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail, sendTestEmail, reloadConfig, processQueue };

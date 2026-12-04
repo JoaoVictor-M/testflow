@@ -12,6 +12,7 @@ test('email service sends invitations and resets with the upgraded mailer, and q
         host: 'smtp.example.test', port: 587, secure: false,
         user: 'smtp-user', pass: 'fixture-only', from: 'sender@example.test'
     };
+    process.env.SMTP_ALLOWED_HOSTS = `${settings.host}:${settings.port}`;
     t.mock.method(SystemConfig, 'findOne', async () => ({ value: settings }));
     t.mock.method(PendingEmail, 'create', async (email) => queued.push(email));
     t.mock.method(fs, 'appendFile', (_path, _message, callback) => callback(null));

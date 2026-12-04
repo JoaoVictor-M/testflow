@@ -1274,6 +1274,16 @@ app.get('/api/stats', authMiddleware, acceptQuery({ projectId: 'id', responsavel
 const PASSWORD_MASK = '********';
 const EMAIL_FIELDS = { host: 'text', port: 'port', user: 'text', pass: 'text', secure: 'flag', from: 'text' };
 
+const EMAIL_TEST_MESSAGES = {
+    accepted: 'O servidor SMTP aceitou a mensagem de teste para o seu e-mail. A entrega na caixa de entrada não é garantida.',
+    not_allowed: 'Servidor ou porta SMTP não permitido. Peça ao operador para incluí-lo em SMTP_ALLOWED_HOSTS.',
+    not_configured: 'SMTP não configurado. Salve o servidor antes de testar.',
+    tls: 'Falha de TLS: o certificado não é confiável ou o servidor não oferece conexão criptografada.',
+    auth: 'O servidor SMTP recusou o usuário ou a senha.',
+    connection: 'Não foi possível conectar ao servidor SMTP. Confira o host e a porta.',
+    rejected: 'O servidor SMTP recusou o remetente, o destinatário ou a mensagem.'
+};
+
 const environmentEmailSettings = () => ({
     host: process.env.SMTP_HOST || '',
     port: process.env.SMTP_PORT || '',
@@ -1297,6 +1307,9 @@ app.get('/api/config/email', authMiddleware, roleMiddleware(['admin']), async (r
 app.put('/api/config/email', authMiddleware, roleMiddleware(['admin']), acceptBody(EMAIL_FIELDS), async (req, res) => {
     try {
         const { host, port, user, pass, secure, from } = req.body;
+        if (!emailService.isServerAllowed({ host, port, secure })) {
+            return res.status(400).json({ message: EMAIL_TEST_MESSAGES.not_allowed });
+        }
         const existing = await SystemConfig.findOne({ key: 'email_settings' });
         const saved = existing?.value ?? {};
         const typed = pass && pass !== PASSWORD_MASK ? pass : undefined;
@@ -1330,21 +1343,14 @@ app.put('/api/config/email', authMiddleware, roleMiddleware(['admin']), acceptBo
     }
 });
 
-const EMAIL_TEST_MESSAGES = {
-    accepted: 'O servidor SMTP aceitou a mensagem de teste para o seu e-mail. A entrega na caixa de entrada não é garantida.',
-    not_configured: 'SMTP não configurado. Salve o servidor antes de testar.',
-    tls: 'Falha de TLS: o certificado não é confiável ou o servidor não oferece conexão criptografada.',
-    auth: 'O servidor SMTP recusou o usuário ou a senha.',
-    connection: 'Não foi possível conectar ao servidor SMTP. Confira o host e a porta.',
-    rejected: 'O servidor SMTP recusou o remetente, o destinatário ou a mensagem.'
-};
+const EMAIL_TEST_STATUS = { accepted: 200, not_allowed: 400 };
 
 // O destino é sempre o e-mail de quem pede: a rota não serve para enviar a terceiros.
 app.post('/api/config/email/test', authMiddleware, roleMiddleware(['admin']), acceptBody({}), async (req, res) => {
     try {
         const account = await User.findById(req.user.userId, 'email');
         const result = await emailService.sendTestEmail(account.email);
-        res.status(result === 'accepted' ? 200 : 422).json({ result, message: EMAIL_TEST_MESSAGES[result] });
+        res.status(EMAIL_TEST_STATUS[result] ?? 422).json({ result, message: EMAIL_TEST_MESSAGES[result] });
     } catch (error) {
         logger.error('Erro no teste de e-mail', { err: error });
         res.status(500).json({ message: 'Erro ao testar o envio de e-mail.' });

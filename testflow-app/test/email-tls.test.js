@@ -40,6 +40,7 @@ describe('conexão SMTP', () => {
     const serve = async (options = {}) => {
         server = await startSmtpServer({ certificates, ...options });
         settings = { host: '127.0.0.1', port: server.port, secure: false, ...credentials };
+        process.env.SMTP_ALLOWED_HOSTS = `127.0.0.1:${server.port}`;
     };
 
     const sent = (command) => server.commands.filter(({ line }) => line.startsWith(command));

@@ -66,6 +66,7 @@ services:
       - AUDIT_MAX_LIMIT=${AUDIT_MAX_LIMIT:-100}
       - FRONTEND_URL=${FRONTEND_URL:-https://localhost/testflow}
       - NODE_EXTRA_CA_CERTS=${SMTP_CA_FILE:+/etc/testflow/smtp-ca.pem}
+      - SMTP_ALLOWED_HOSTS=${SMTP_ALLOWED_HOSTS:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
       - JWT_SECRET=${JWT_SECRET:-}
       - TRUST_PROXY_HOPS=${TRUST_PROXY_HOPS:-1}
