@@ -74,6 +74,7 @@ services:
       - RECOVERY_FORGOT_IP_MAX=${RECOVERY_FORGOT_IP_MAX:-}
       - RECOVERY_RESET_IP_MAX=${RECOVERY_RESET_IP_MAX:-}
       - RECOVERY_RESET_TOKEN_MAX=${RECOVERY_RESET_TOKEN_MAX:-}
+      - RECOVERY_SETUP_IP_MAX=${RECOVERY_SETUP_IP_MAX:-}
     volumes:
       - ./evidencias_testes:/evidencias_testes
       - backend-config:/var/lib/testflow

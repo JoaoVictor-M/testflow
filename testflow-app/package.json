@@ -11,7 +11,7 @@
   "scripts": {
     "test": "c8 node --test test/*.test.js",
     "test:smoke": "node --test test/smoke.test.js",
-    "lint": "eslint ."
+    "lint": "eslint . --max-warnings 0"
   },
   "keywords": [],
   "author": "",

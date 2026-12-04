@@ -1,4 +1,4 @@
-import { useState, useEffect, Fragment, useContext } from 'react';
+import { useState, useEffect, useCallback, Fragment, useContext } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import api from '../api';
@@ -96,7 +96,7 @@ function ScenariosListPage() {
   const { user } = useContext(AuthContext); // [NEW]
 
   // Funções (completas)
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       setIsLoading(true);
       const scenariosResponse = await api.get(`/scenarios?demandaId=${demandaId}`);
@@ -108,8 +108,8 @@ function ScenariosListPage() {
     } finally {
       setIsLoading(false);
     }
-  };
-  useEffect(() => { fetchData(); }, [demandaId]);
+  }, [demandaId]);
+  useEffect(() => { fetchData(); }, [fetchData]);
 
   const openCreateScenarioModal = () => {
     setScenarioToEdit(null);

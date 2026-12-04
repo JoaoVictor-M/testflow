@@ -1,7 +1,8 @@
 #!/bin/sh
 # Every local check, each in a container pinned by tag and digest, so nothing is installed on the host.
 # Usage: scripts/check.sh <target>... | all
-#   quality  build-inputs, lint, test, test-scripts, test-repository, build
+#   quality  build-inputs, exceptions, lint, test, test-scripts, test-repository, build
+#   exceptions  every scanner exception has a named rule, an owner and a review date (SECURITY.md)
 #   secrets  Gitleaks over the whole history      sast   Semgrep
 #   sca      Trivy fs + npm audit                 iac    Hadolint + Actionlint + Compose + Trivy config
 #   integration  backup and restore on a throwaway MongoDB
@@ -58,7 +59,7 @@ node() { run -w "/work/$1" "$NODE_IMAGE" sh -c "$2"; }
 check() {
   case $1 in
     all) for target in quality integration e2e secrets sast sca iac dast; do check "$target"; done ;;
-    quality) for target in build-inputs lint test test-scripts test-repository build; do check "$target"; done ;;
+    quality) for target in build-inputs exceptions lint test test-scripts test-repository build; do check "$target"; done ;;
     build-inputs)
       ci_node=$(run "$NODE_IMAGE" node -p process.versions.node)
       ci_npm=$(run "$NODE_IMAGE" npm --version)
@@ -107,6 +108,7 @@ check() {
           fi
         done'
       ;;
+    exceptions) run "$NODE_IMAGE" node scripts/ci/scanner-exceptions.cjs ;;
     audit) for dir in "$BACK" "$FRONT" "$E2E"; do node "$dir" 'npm audit'; done ;;
     image-scan)
       ensure_cache
@@ -185,8 +187,8 @@ check() {
         --severity HIGH,CRITICAL --exit-code 1 --skip-dirs '**/node_modules' .
       for dir in "$BACK" "$FRONT" "$E2E"; do node "$dir" 'npm audit --audit-level=high'; done
       ;;
-    # Hadolint, Actionlint, Compose rendering and Trivy config scan; every check runs so one report
-    # shows all findings.
+    # Action pins, Hadolint, Actionlint, Compose rendering and Trivy config scan; every check runs so
+    # one report shows all findings.
     iac)
       failed=0
       # Include new files before staging, respect gitignore and preserve spaces in paths.
@@ -200,6 +202,12 @@ EOF
       [ "$#" -gt 0 ] || { echo 'check.sh: no Dockerfiles found' >&2; return 1; }
       run "$HADOLINT_IMAGE" hadolint "$@" || failed=1
       run "$ACTIONLINT_IMAGE" -color || failed=1
+      # Actions only by full commit SHA, with the version in a comment; Dependabot updates both.
+      if [ -d .github/workflows ] && grep -rnE --include='*.yml' --include='*.yaml' '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows \
+        | grep -vE 'uses:[[:space:]]+(\./[^[:space:]]+|[^@[:space:]]+@[0-9a-f]{40}[[:space:]]+# v[0-9][^[:space:]]*)[[:space:]]*$'; then
+        echo 'check.sh: pin each action above to a commit SHA followed by "# v<version>"' >&2
+        failed=1
+      fi
       docker compose --env-file /dev/null -f docker-compose.yml config -q || failed=1
       docker compose --env-file /dev/null -f docker-compose.yml -f docker-compose.dev.yml config -q || failed=1
       docker compose --env-file /dev/null -f docker-compose.yml -f docker-compose.teste.yml config -q || failed=1

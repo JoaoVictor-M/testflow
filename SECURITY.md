@@ -48,12 +48,40 @@ A esteira de segurança (workflow `develop`) aborda quatro pilares essenciais:
 - **Objetivo:** Encontrar vulnerabilidades (como variáveis inseguras ou funções de parse perigosas) diretamente no código-fonte construído pelos desenvolvedores *antes* mesmo de executar a aplicação.
 
 ### 3.3. Container Security Scan 
-- **Trivy Scanner:** A imagem do Docker contendo o Backend final (`testflow-backend:latest`) é escaneada por uma ferramenta da *Aqua Security* (Trivy).
-- **Objetivo:** Procurar vulnerabilidades de nível de SO (Sistema Operacional base) e de pacotes binários associados ao container. É configurado para **falhar criticamente (exit-code 1)** caso falhas severas (`HIGH`, `CRITICAL`) sejam detectadas, bloqueando o *deploy*.
+- **Trivy Scanner:** a imagem final do Backend (`scripts/check.sh image-scan`) e, na release, as três imagens publicadas (`scan-prod`) são escaneadas pela ferramenta da *Aqua Security*.
+- **Objetivo:** Procurar vulnerabilidades do sistema base e dos pacotes do container. Qualquer severidade falha o job.
 
 ### 3.4. DAST (Dynamic Application Security Testing)
-- **OWASP ZAP (Zed Attack Proxy):** Uma implementação real em workflow dinâmico. O *pipeline* levanta instâncias efêmeras (com um banco de dados temporário e um backend vivo). 
-- **Objetivo:** Escanear ativamente o projeto rodando através do `zap-full-scan.py`. O scanner tenta ataques reais de injeções (SQLi, XSS, Path Traversal) contra a aplicação levantada e exporta um relatório final `report_html.html` para as *Artifacts* da Action, independentemente da falha (permitindo estudo da brecha).
+- **OWASP ZAP (Zed Attack Proxy):** roda só contra uma stack descartável, com banco temporário e contas sintéticas, depois que o backend responde pronto em `/ready`.
+- **Baseline** (`scripts/check.sh dast`): navega o front pelo Nginx com TLS e aplica as regras passivas; alerta de risco médio ou maior falha.
+- **Completo** (`scripts/check.sh dast-full`): varredura ativa da raiz do backend e, depois, da API descrita em `.zap/endpoints.json`, sem sessão e com os perfis Visualizador, Analista e Administrador. Um teste do backend mantém esse catálogo igual às rotas registradas e ao acesso de cada perfil; a varredura falha se algum endpoint do perfil não for alcançado. Só nessa stack descartável os limites de tentativas são elevados, para que os ataques cheguem aos endpoints; os limites em si são cobertos pelos testes do backend. Os relatórios ficam nos *Artifacts* da Action, mesmo em falha.
+
+### 3.5. O que bloqueia uma versão
+
+A release reexecuta todos os jobs da `develop` e só publica se todos passarem.
+
+| Verificação | Falha quando |
+|---|---|
+| `quality` | teste, build ou cobertura falham; há qualquer aviso do ESLint |
+| `secrets`, `sast` | há qualquer achado |
+| `sca` / `audit` | dependência alta ou crítica / `npm audit` em qualquer severidade |
+| `iac` | achado do Hadolint ou do Actionlint, achado alto ou crítico do Trivy, action sem SHA |
+| `integration`, `e2e` | backup, restauração ou fluxo de tela falham |
+| `image-scan`, `scan-prod` | vulnerabilidade de qualquer severidade na imagem |
+| `dast`, `dast-full` | alerta do ZAP ou cobertura incompleta, conforme a seção 3.4 |
+
+### 3.6. Exceções de scanner
+
+- Só para falso positivo ou risco aceito pelo dono do repositório, sempre para uma única regra e com a justificativa ao lado. O limite de um gate não é reduzido.
+- Na mesma linha ou na linha anterior: `owner=<login> expires=AAAA-MM-DD`, com no máximo 180 dias.
+- `scripts/check.sh exceptions` (parte do `quality`) falha em exceção sem dono, vencida ou genérica. Vencida a data, a exceção é removida ou revista em um novo pull request.
+
+### 3.7. Versões fixadas e permissões
+
+- Actions são fixadas pelo SHA do commit, com a versão em comentário. O Dependabot propõe semanalmente, na `develop` e após sete dias de publicação, atualizações de actions, pacotes npm, Dockerfiles e Compose.
+- As imagens dos scanners e das ferramentas de teste, fixadas por digest em `scripts/`, são renovadas a cada release.
+- Os workflows partem de `contents: read`; só os jobs de publicação e de release pedem escrita.
+- `GHCR_PAT` precisa apenas de `write:packages`. `PROD_REPO_TOKEN` deve ser um token restrito ao repositório de produção, com `contents: write`. Ambos com data de expiração.
 
 ---
 

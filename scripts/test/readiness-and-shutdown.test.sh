@@ -127,6 +127,9 @@ echo 'ok - readiness fails without MongoDB (distinct from 404) and recovers auto
 # 2. Isolated backend recreation with verified IP change: Nginx re-resolves upstream DNS without restart.
 compose up -d --wait --wait-timeout 90 frontend-service nginx-service >/dev/null
 nginx_cid=$(compose ps -q nginx-service)
+# Same container, never restarted: neither by the restart policy nor by hand.
+nginx_identity() { docker inspect --format '{{.Id}} {{.RestartCount}} {{.State.StartedAt}}' "$1"; }
+nginx_before=$(nginx_identity "$nginx_cid")
 old_backend_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$backend_cid")
 
 docker run --rm --network "${project}_default" -e NODE_EXTRA_CA_CERTS=/fixtures/tls/testflow.crt \
@@ -169,8 +172,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 })().catch((err) => { console.error(err); process.exit(1); });
 NODE
 
-nginx_cid_after=$(compose ps -q nginx-service)
-[ "$nginx_cid" = "$nginx_cid_after" ] || { echo 'nginx container should not have been recreated' >&2; exit 1; }
+nginx_after=$(nginx_identity "$(compose ps -q nginx-service)")
+[ "$nginx_before" = "$nginx_after" ] || { echo "nginx was recreated or restarted: $nginx_before -> $nginx_after" >&2; exit 1; }
 docker rm -f "${placeholder_name}-1" "${placeholder_name}-2" "${placeholder_name}-3" >/dev/null 2>&1 || true
 echo "ok - Nginx recovered dynamically after backend IP change ($old_backend_ip -> $new_backend_ip)"
 

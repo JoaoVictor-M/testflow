@@ -155,7 +155,7 @@ describe('contratos de entrada e projeção de contas', () => {
             const response = await call('post', '/api/users/import', admin.token).send({ users: rows });
 
             const { details } = response.body.results;
-            assert.deepEqual(details.map(({ error, ...row }) => row), [
+            assert.deepEqual(details.map(({ error, ...row }) => row), [ // eslint-disable-line no-unused-vars
                 { line: 1, name: 'Com Extra', email: 'com.extra@example.test', role: 'viewer' },
                 { line: 2, name: 'Sem Email' },
                 { line: 3, name: 'Promovida', email: 'promovida@example.test', role: 'admin' },

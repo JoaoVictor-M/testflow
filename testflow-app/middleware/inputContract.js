@@ -44,7 +44,7 @@ const acceptBody = (fields, required = []) => (req, res, next) => {
 // Filtro vazio vale como ausente; parâmetros fora do contrato são ignorados, pois não gravam nada.
 const acceptQuery = (fields) => (req, res, next) => {
     const invalid = Object.entries(fields).find(([name, kind]) => {
-        const value = req.query[name]; // eslint-disable-line security/detect-object-injection
+        const value = req.query[name];
         return Boolean(value) && !matches(kind, value);
     });
     return invalid ? refuse(res, `Filtro inválido: ${invalid[0]}.`) : next();

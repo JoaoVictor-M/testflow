@@ -267,7 +267,7 @@ describe('recuperação administrativa por código local', () => {
 
     test('o comando local imprime só o código e recusa conta que não serve', async () => {
         const { stdout, stderr } = await runCommand('ana.admin');
-        assert.match(stdout, /^[A-Z2-9]{5}(-[A-Z2-9]{5}){3}\n$/);
+        assert.match(stdout, /^[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}\n$/);
         assert.match(stderr, /15 minutos/);
         assert.equal((await recover('ana.admin', stdout.trim())).status, 200);
 

@@ -8,12 +8,12 @@ const DEFAULTS = Object.freeze({
     forgotIpMax: 20,
     resetIpMax: 20,
     resetTokenMax: 10,
+    setupIpMax: 10,
     trustProxyHops: 0
 });
 
 const RATE_LIMIT_MESSAGE = 'Muitas tentativas. Aguarde alguns instantes e tente novamente.';
 const MAX_FALLBACK_ENTRIES = 1000;
-const CODE_IP_MAX = 10;
 
 const parsePositiveInt = (raw, fallback) => {
     const parsed = Number.parseInt(raw, 10);
@@ -31,6 +31,7 @@ const getRecoveryRateLimitConfig = (env = process.env) => ({
     forgotIpMax: parsePositiveInt(env.RECOVERY_FORGOT_IP_MAX, DEFAULTS.forgotIpMax),
     resetIpMax: parsePositiveInt(env.RECOVERY_RESET_IP_MAX, DEFAULTS.resetIpMax),
     resetTokenMax: parsePositiveInt(env.RECOVERY_RESET_TOKEN_MAX, DEFAULTS.resetTokenMax),
+    setupIpMax: parsePositiveInt(env.RECOVERY_SETUP_IP_MAX, DEFAULTS.setupIpMax),
     trustProxyHops: parseNonNegativeInt(env.TRUST_PROXY_HOPS, DEFAULTS.trustProxyHops)
 });
 
@@ -184,9 +185,10 @@ const resetPasswordLimiter = createRateLimiter({
 const createCodeLimiter = (scope) => createRateLimiter({
     scope,
     windowMs: () => getRecoveryRateLimitConfig().windowMs,
-    getBuckets: (req) => [
-        { dimension: 'ip', value: getClientIp(req, getRecoveryRateLimitConfig().trustProxyHops), max: CODE_IP_MAX }
-    ]
+    getBuckets: (req) => {
+        const config = getRecoveryRateLimitConfig();
+        return [{ dimension: 'ip', value: getClientIp(req, config.trustProxyHops), max: config.setupIpMax }];
+    }
 });
 
 const setupLimiter = createCodeLimiter('setup');

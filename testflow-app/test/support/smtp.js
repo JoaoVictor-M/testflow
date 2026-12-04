@@ -15,12 +15,12 @@ const createCertificates = () => {
         '-addext', 'basicConstraints=critical,CA:TRUE', '-keyout', file('ca.key'), '-out', file('ca.pem'));
     openssl('req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=127.0.0.1',
         '-keyout', file('key.pem'), '-out', file('server.csr'));
-    fs.writeFileSync(file('san.cnf'), 'subjectAltName=IP:127.0.0.1\n');
+    fs.writeFileSync(file('san.cnf'), 'subjectAltName=IP:127.0.0.1\n'); // eslint-disable-line security/detect-non-literal-fs-filename
     openssl('x509', '-req', '-days', '1', '-in', file('server.csr'), '-CA', file('ca.pem'), '-CAkey', file('ca.key'),
         '-CAcreateserial', '-extfile', file('san.cnf'), '-out', file('cert.pem'));
     return {
-        key: fs.readFileSync(file('key.pem')),
-        cert: fs.readFileSync(file('cert.pem')),
+        key: fs.readFileSync(file('key.pem')), // eslint-disable-line security/detect-non-literal-fs-filename
+        cert: fs.readFileSync(file('cert.pem')), // eslint-disable-line security/detect-non-literal-fs-filename
         caFile: file('ca.pem'),
         cleanup: () => fs.rmSync(directory, { recursive: true, force: true })
     };
