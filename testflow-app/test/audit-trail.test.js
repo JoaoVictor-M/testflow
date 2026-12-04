@@ -13,6 +13,7 @@ const { call, createCatalog, createEvidenceTracker, createProfiles, evidenceRoot
 const { connectTo, dropAndDisconnect } = require('./support/database');
 const AuditLog = require('../models/AuditLog');
 const Demanda = require('../models/Demanda');
+const Project = require('../models/Project');
 const User = require('../models/User');
 const { logger } = require('../utils/logger');
 
@@ -54,9 +55,32 @@ describe('trilha de auditoria', () => {
         assert.deepEqual(entry.actor, { name: 'Fixture admin', username: 'fixture.admin' });
         assert.deepEqual(entry.details.old, { 'Jira v2.0': 'https://jira.example.test/browse/' });
         assert.deepEqual(entry.details.new, {
-            Mantis: 'https://***@mantis.example.test/view.php?id=', Outro: '[valor não textual]'
+            Mantis: 'https://***@mantis.example.test/view.php?***', Outro: '[valor não textual]'
         });
         assert.equal(JSON.stringify(entry).includes('segredo-sintetico'), false);
+    });
+
+    test('parâmetros e fragmento da URL não entram no registro', async () => {
+        await saveAllowlist({});
+        await AuditLog.deleteMany({});
+        const urls = {
+            Consulta: 'https://a.example.test/x?token=segredo-sintetico',
+            Fragmento: 'https://b.example.test/x#access_token=segredo-sintetico',
+            Ambos: 'https://c.example.test/x?key=segredo-sintetico#segredo-sintetico'
+        };
+
+        await saveAllowlist(urls);
+        await saveAllowlist({});
+
+        const entries = await AuditLog.find({ entity: 'Allowlist' }).sort({ createdAt: 1 }).lean();
+        const masked = {
+            Consulta: 'https://a.example.test/x?***',
+            Fragmento: 'https://b.example.test/x#***',
+            Ambos: 'https://c.example.test/x?***'
+        };
+        assert.deepEqual(entries[0].details.new, masked);
+        assert.deepEqual(entries[1].details.old, masked);
+        assert.equal(JSON.stringify(entries).includes('segredo-sintetico'), false);
     });
 
     test('allowlist recusada não gera registro', async () => {
@@ -103,6 +127,31 @@ describe('trilha de auditoria', () => {
         assert.deepEqual(entry.actor, original);
         assert.equal(entry.user, null);
     });
+
+    for (const [change, mutate] of [
+        ['excluída', (id) => User.deleteOne({ _id: id })],
+        ['renomeada', (id) => User.updateOne({ _id: id }, { name: 'Outro Nome', username: 'outro.nome' })]
+    ]) {
+        test(`conta ${change} durante a requisição mantém o autor autenticado no registro`, async (t) => {
+            const slug = `durante.${change === 'excluída' ? 'exclusao' : 'renomeacao'}`;
+            const author = await User.create({
+                name: 'Autora Original', username: slug, email: `${slug}@example.test`,
+                password: 'senha-sintetica-1', role: 'analyst'
+            });
+            const save = Project.prototype.save;
+            t.mock.method(Project.prototype, 'save', async function (...args) {
+                await mutate(author._id);
+                return save.apply(this, args);
+            });
+
+            const created = await call('post', '/api/projects', tokenFor(author)).send({ title: `Projeto ${slug}` });
+
+            assert.equal(created.status, 201);
+            const entry = await AuditLog.findOne({ entityId: created.body._id }).lean();
+            assert.deepEqual(entry.actor, { name: 'Autora Original', username: slug });
+            assert.equal(String(entry.user), String(author._id));
+        });
+    }
 
     test('a ordenação por usuário segue o autor registrado', async () => {
         const base = { action: 'UPDATE', entity: 'Project', entityId: admin.user._id, user: admin.user._id };

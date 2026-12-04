@@ -454,7 +454,7 @@ app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), accept
 
         // Log the full user object (cleaned)
         const newLean = await User.findById(newUser._id).lean();
-        await logAudit('CREATE', 'User', newUser._id, req.user.userId, { new: cleanAuditData(newLean) });
+        await logAudit('CREATE', 'User', newUser._id, req.user, { new: cleanAuditData(newLean) });
 
         // Generate Link
         const setupLink = `${httpOriginConfig.publicUrl}/reset-password/${token}`;
@@ -544,7 +544,7 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), requireIds,
             summary = `Senha do usuário redefinida.`;
         }
 
-        await logAudit('UPDATE', 'User', user._id, req.user.userId, { old: cleanAuditData(oldUser), new: cleanAuditData(newLean), summary });
+        await logAudit('UPDATE', 'User', user._id, req.user, { old: cleanAuditData(oldUser), new: cleanAuditData(newLean), summary });
         if (user.username !== oldUser.username && user.email) {
             sendLoginChangedEmail(user.email, user.username)
                 .catch(err => logger.error('Falha ao enviar aviso de novo usuário', { err }));
@@ -577,7 +577,7 @@ app.delete('/api/users/:id', authMiddleware, roleMiddleware(['admin']), requireI
         });
         if (outcome !== 'done') return res.status(409).json({ message: ADMIN_CHANGE_REFUSALS[outcome] });
 
-        await logAudit('DELETE', 'User', userId, req.user.userId, { old: cleanAuditData(user) });
+        await logAudit('DELETE', 'User', userId, req.user, { old: cleanAuditData(user) });
         res.status(200).json({ message: 'Usuário deletado com sucesso' });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -644,7 +644,7 @@ app.post('/api/users/import', authMiddleware, roleMiddleware(['admin']), acceptB
             const savedUser = await saveWithUsername(newUser, () => newUser.save());
 
             const newLean = await User.findById(savedUser._id).lean();
-            await logAudit('CREATE', 'User', savedUser._id, req.user.userId, { new: cleanAuditData(newLean) });
+            await logAudit('CREATE', 'User', savedUser._id, req.user, { new: cleanAuditData(newLean) });
 
             const setupLink = `${httpOriginConfig.publicUrl}/reset-password/${token}`;
 
@@ -692,7 +692,7 @@ app.post('/api/projects', authMiddleware, roleMiddleware(['admin', 'analyst']), 
             const originalProject = await Project.findById(req.body.sourceId);
             summary = `Duplicado a partir do projeto: ${originalProject ? originalProject.title : req.body.sourceId}`;
         }
-        await logAudit('CREATE', 'Project', savedProject._id, req.user.userId, { new: cleanAuditData(newLean), summary });
+        await logAudit('CREATE', 'Project', savedProject._id, req.user, { new: cleanAuditData(newLean), summary });
 
         // DEEP CLONE LOGIC
         if (req.body.sourceId) {
@@ -763,7 +763,7 @@ app.put('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
         const oldProject = await Project.findById(req.params.id).lean();
         const updatedProject = await Project.findByIdAndUpdate(req.params.id, projectData, { new: true, runValidators: true }).lean();
         if (!updatedProject) return res.status(404).json({ message: 'Projeto não encontrado' });
-        await logAudit('UPDATE', 'Project', updatedProject._id, req.user.userId, { old: cleanAuditData(oldProject), new: cleanAuditData(updatedProject) });
+        await logAudit('UPDATE', 'Project', updatedProject._id, req.user, { old: cleanAuditData(oldProject), new: cleanAuditData(updatedProject) });
         const populatedProject = await Project.findById(updatedProject._id)
             .populate('tags')
             .populate('responsaveis')
@@ -780,7 +780,7 @@ app.delete('/api/projects/:id', authMiddleware, roleMiddleware(['admin', 'analys
         const { executeProjectCascadeDeletion } = require('./services/cascadeDeletionService');
         const result = await executeProjectCascadeDeletion({
             projectId: req.params.id,
-            userId: req.user.userId,
+            author: req.user,
             evidenceBaseDir: getBaseEvidenceDir()
         });
         if (result.notFound) {
@@ -858,7 +858,7 @@ app.post('/api/config/allowlist', authMiddleware, roleMiddleware(['admin']), asy
         // Uma lista ilegível não impede a gravação que a corrige.
         const previous = await readAllowlist().catch(() => null);
         await fs.promises.writeFile(ALLOWLIST_PATH, JSON.stringify(newData, null, 2), 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename
-        await logAllowlistChange(req.user.userId, previous, newData);
+        await logAllowlistChange(req.user, previous, newData);
         res.json({ message: 'Allowlist atualizada com sucesso', data: newData });
     } catch (error) {
         logger.error('Erro ao salvar allowlist', { err: error });
@@ -888,7 +888,7 @@ app.post('/api/demandas', authMiddleware, roleMiddleware(['admin', 'analyst']), 
             const originalDemanda = await Demanda.findById(req.body.sourceId);
             summary = `Duplicado a partir da demanda: ${originalDemanda ? originalDemanda.nome : req.body.sourceId}`;
         }
-        await logAudit('CREATE', 'Demanda', savedDemanda._id, req.user.userId, { new: cleanAuditData(newLean), summary });
+        await logAudit('CREATE', 'Demanda', savedDemanda._id, req.user, { new: cleanAuditData(newLean), summary });
 
         // DEEP CLONE LOGIC
         if (req.body.sourceId) {
@@ -955,7 +955,7 @@ app.put('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']
             updateOptions
         ).lean();
         if (!updatedDemanda) return res.status(404).json({ message: 'Demanda não encontrada' });
-        await logAudit('UPDATE', 'Demanda', updatedDemanda._id, req.user.userId, { old: cleanAuditData(oldDemanda), new: cleanAuditData(updatedDemanda) });
+        await logAudit('UPDATE', 'Demanda', updatedDemanda._id, req.user, { old: cleanAuditData(oldDemanda), new: cleanAuditData(updatedDemanda) });
         const populatedDemanda = await Demanda.findById(updatedDemanda._id).populate('responsaveis');
         res.status(200).json(populatedDemanda);
     } catch (error) {
@@ -967,7 +967,7 @@ app.delete('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analys
         const { executeDemandaCascadeDeletion } = require('./services/cascadeDeletionService');
         const result = await executeDemandaCascadeDeletion({
             demandaId: req.params.id,
-            userId: req.user.userId,
+            author: req.user,
             evidenceBaseDir: getBaseEvidenceDir()
         });
         if (result.notFound) {
@@ -996,7 +996,7 @@ app.post('/api/scenarios', authMiddleware, roleMiddleware(['admin', 'analyst']),
             const originalScenario = await Scenario.findById(req.body.sourceId);
             summary = `Duplicado a partir do cenário: ${originalScenario ? originalScenario.title : req.body.sourceId}`;
         }
-        await logAudit('CREATE', 'Scenario', savedScenario._id, req.user.userId, { new: cleanAuditData(newLean), summary });
+        await logAudit('CREATE', 'Scenario', savedScenario._id, req.user, { new: cleanAuditData(newLean), summary });
         res.status(201).json(savedScenario);
     } catch (error) {
         res.status(400).json({ message: error.message });
@@ -1035,7 +1035,7 @@ app.put('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analyst'
         if (!keepsParent(req.body.demanda, oldScenario.demanda)) return res.status(400).json({ message: PARENT_CHANGE_MESSAGE });
         const updatedScenario = await Scenario.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true }).lean();
         if (!updatedScenario) return res.status(404).json({ message: 'Cenário não encontrado' });
-        await logAudit('UPDATE', 'Scenario', updatedScenario._id, req.user.userId, { old: cleanAuditData(oldScenario), new: cleanAuditData(updatedScenario) });
+        await logAudit('UPDATE', 'Scenario', updatedScenario._id, req.user, { old: cleanAuditData(oldScenario), new: cleanAuditData(updatedScenario) });
         res.status(200).json(updatedScenario);
     } catch (error) {
         res.status(400).json({ message: error.message });
@@ -1045,7 +1045,7 @@ app.delete('/api/scenarios/:id', authMiddleware, roleMiddleware(['admin', 'analy
     try {
         const deletedScenario = await Scenario.findByIdAndDelete(req.params.id).lean();
         if (!deletedScenario) return res.status(404).json({ message: 'Cenário não encontrado' });
-        await logAudit('DELETE', 'Scenario', deletedScenario._id, req.user.userId, { old: cleanAuditData(deletedScenario) });
+        await logAudit('DELETE', 'Scenario', deletedScenario._id, req.user, { old: cleanAuditData(deletedScenario) });
         res.status(200).json({ message: 'Cenário deletado' });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -1068,7 +1068,7 @@ app.patch('/api/scenarios/:id/status', authMiddleware, roleMiddleware(['admin', 
         if (!updatedScenario) {
             return res.status(404).json({ message: 'Cenário não encontrado' });
         }
-        await logAudit('UPDATE', 'Scenario', updatedScenario._id, req.user.userId, { old: cleanAuditData(oldScenario), new: cleanAuditData(updatedScenario) });
+        await logAudit('UPDATE', 'Scenario', updatedScenario._id, req.user, { old: cleanAuditData(oldScenario), new: cleanAuditData(updatedScenario) });
         res.status(200).json(updatedScenario);
     } catch (error) {
         res.status(400).json({ message: error.message });
@@ -1329,7 +1329,7 @@ app.put('/api/config/email', authMiddleware, roleMiddleware(['admin']), async (r
 
         const oldLog = existing ? { ...existing.value, pass: '********' } : {};
         const newLog = { ...newSettings, pass: '********' };
-        await logAudit('UPDATE', 'SystemConfig', updatedConfig._id, req.user.userId, { old: oldLog, new: newLog });
+        await logAudit('UPDATE', 'SystemConfig', updatedConfig._id, req.user, { old: oldLog, new: newLog });
 
         if (reloadConfig) reloadConfig();
 
@@ -1476,7 +1476,7 @@ app.post('/api/demandas/:id/evidence', authMiddleware, roleMiddleware(['admin', 
             demanda.evidences.push(newEvidence);
             await demanda.save();
             persisted = true;
-            await logEvidenceChange('CREATE', req.user.userId, demanda, demanda.evidences.at(-1));
+            await logEvidenceChange('CREATE', req.user, demanda, demanda.evidences.at(-1));
 
             const populatedDemanda = await Demanda.findById(demanda._id).populate('responsaveis');
             res.status(201).json(populatedDemanda);
@@ -1517,7 +1517,7 @@ app.delete('/api/demandas/:id/evidence/:evidenceId', authMiddleware, roleMiddlew
 
         await demanda.save();
         const note = reverted ? 'Sem evidências, voltou para Pendente' : undefined;
-        await logEvidenceChange('DELETE', req.user.userId, demanda, evidence, note);
+        await logEvidenceChange('DELETE', req.user, demanda, evidence, note);
 
         const baseDir = getBaseEvidenceDir();
         if (filePath && baseDir) {

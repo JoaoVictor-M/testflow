@@ -112,7 +112,7 @@ const cleanupDemandasEvidenceFiles = async ({
 
 const executeProjectCascadeDeletion = async ({
     projectId,
-    userId,
+    author,
     evidenceBaseDir = DEFAULT_EVIDENCE_BASE_DIR
 }) => {
     const project = await Project.findById(projectId).lean();
@@ -126,7 +126,7 @@ const executeProjectCascadeDeletion = async ({
     }
     await Demanda.deleteMany({ project: projectId });
     const deletedProject = await Project.findByIdAndDelete(projectId).lean();
-    await logAudit('DELETE', 'Project', projectId, userId, {
+    await logAudit('DELETE', 'Project', projectId, author, {
         old: cleanAuditSnapshot(deletedProject || project)
     });
 
@@ -142,7 +142,7 @@ const executeProjectCascadeDeletion = async ({
 
 const executeDemandaCascadeDeletion = async ({
     demandaId,
-    userId,
+    author,
     evidenceBaseDir = DEFAULT_EVIDENCE_BASE_DIR
 }) => {
     const demanda = await Demanda.findById(demandaId).lean();
@@ -150,7 +150,7 @@ const executeDemandaCascadeDeletion = async ({
 
     await Scenario.deleteMany({ demanda: demandaId });
     const deletedDemanda = await Demanda.findByIdAndDelete(demandaId).lean();
-    await logAudit('DELETE', 'Demanda', demandaId, userId, {
+    await logAudit('DELETE', 'Demanda', demandaId, author, {
         old: cleanAuditSnapshot(deletedDemanda || demanda)
     });
 
