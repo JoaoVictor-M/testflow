@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 
+const actorSchema = new mongoose.Schema({ name: String, username: String }, { _id: false });
+
 const auditLogSchema = new mongoose.Schema({
     action: {
         type: String,
@@ -12,13 +14,16 @@ const auditLogSchema = new mongoose.Schema({
     },
     entityId: {
         type: mongoose.Schema.Types.ObjectId,
-        required: true
+        // A allowlist é um arquivo, sem documento a apontar.
+        required() { return this.entity !== 'Allowlist'; }
     },
     user: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User',
         required: true
     },
+    // Retrato de quem agiu, no momento do evento; registros anteriores não têm.
+    actor: actorSchema,
     details: {
         type: mongoose.Schema.Types.Mixed,
         default: {}

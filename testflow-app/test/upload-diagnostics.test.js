@@ -40,7 +40,7 @@ describe('diagnóstico sintético de upload', () => {
         return events[0];
     };
 
-    test('sucesso registra tamanho/tipo/status sem payload nem trilha de auditoria', async (t) => {
+    test('sucesso registra tamanho/tipo/status sem payload, separado da trilha de auditoria', async (t) => {
         const lines = capture(t);
         const response = await upload();
         assert.equal(response.status, 201);
@@ -51,7 +51,10 @@ describe('diagnóstico sintético de upload', () => {
         assert.equal(event.mimeType, 'text/plain');
         assert.equal(lines.join('').includes('synthetic-payload'), false);
         assert.equal(lines.join('').includes('synthetic.txt'), false);
-        assert.equal(await AuditLog.countDocuments(), 0);
+        // A trilha recebe só o evento de negócio: o diagnóstico não vira registro nem leva conteúdo.
+        const audit = await AuditLog.find().lean();
+        assert.deepEqual(audit.map((entry) => [entry.action, entry.entity]), [['CREATE', 'Evidence']]);
+        assert.equal(JSON.stringify(audit).includes('synthetic-payload'), false);
     });
 
     test('tipo recusado tem resposta segura e categoria de validação', async (t) => {

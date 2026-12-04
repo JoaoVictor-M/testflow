@@ -37,7 +37,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
-const { logAudit } = require('./services/auditService');
+const { logAudit, logAllowlistChange, logEvidenceChange } = require('./services/auditService');
 const AuditLog = require('./models/AuditLog');
 const {
     buildLegacyStorageDirPinUpdate,
@@ -91,7 +91,7 @@ const AUDIT_FILTERS = {
     startDate: 'date', endDate: 'date', startTime: 'time', endTime: 'time'
 };
 // Registros antigos da auditoria não saem com senha nem dados de recuperação.
-const AUDIT_HIDDEN_FIELDS = ['password', 'resetPasswordToken', 'resetPasswordExpires']
+const AUDIT_HIDDEN_FIELDS = ['password', 'pass', 'resetPasswordToken', 'resetPasswordExpires']
     .flatMap((field) => [`-details.old.${field}`, `-details.new.${field}`])
     .join(' ');
 
@@ -855,7 +855,10 @@ app.post('/api/config/allowlist', authMiddleware, roleMiddleware(['admin']), asy
             return res.status(400).json({ message: 'Formato inválido. Esperado um objeto JSON.' });
         }
         await fs.promises.mkdir(path.dirname(ALLOWLIST_PATH), { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
+        // Uma lista ilegível não impede a gravação que a corrige.
+        const previous = await readAllowlist().catch(() => null);
         await fs.promises.writeFile(ALLOWLIST_PATH, JSON.stringify(newData, null, 2), 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename
+        await logAllowlistChange(req.user.userId, previous, newData);
         res.json({ message: 'Allowlist atualizada com sucesso', data: newData });
     } catch (error) {
         logger.error('Erro ao salvar allowlist', { err: error });
@@ -1473,6 +1476,7 @@ app.post('/api/demandas/:id/evidence', authMiddleware, roleMiddleware(['admin', 
             demanda.evidences.push(newEvidence);
             await demanda.save();
             persisted = true;
+            await logEvidenceChange('CREATE', req.user.userId, demanda, demanda.evidences.at(-1));
 
             const populatedDemanda = await Demanda.findById(demanda._id).populate('responsaveis');
             res.status(201).json(populatedDemanda);
@@ -1506,11 +1510,14 @@ app.delete('/api/demandas/:id/evidence/:evidenceId', authMiddleware, roleMiddlew
         demanda.evidences.pull(evidenceId);
 
         // [New] Check if evidences are empty and status is 'Testado' -> Revert to 'Pendente'
-        if (demanda.evidences.length === 0 && demanda.status === 'Testado') {
+        const reverted = demanda.evidences.length === 0 && demanda.status === 'Testado';
+        if (reverted) {
             demanda.status = 'Pendente';
         }
 
         await demanda.save();
+        const note = reverted ? 'Sem evidências, voltou para Pendente' : undefined;
+        await logEvidenceChange('DELETE', req.user.userId, demanda, evidence, note);
 
         const baseDir = getBaseEvidenceDir();
         if (filePath && baseDir) {
@@ -1650,8 +1657,8 @@ app.get('/api/audit', authMiddleware, roleMiddleware(['admin']), acceptQuery(AUD
         if (req.query.sortBy === 'user') {
             const order = req.query.order === 'asc' ? 1 : -1;
             logs.sort((a, b) => {
-                const nameA = (a.user?.name || '').toLowerCase();
-                const nameB = (b.user?.name || '').toLowerCase();
+                const nameA = ((a.actor || a.user)?.name || '').toLowerCase();
+                const nameB = ((b.actor || b.user)?.name || '').toLowerCase();
                 if (nameA < nameB) return -1 * order;
                 if (nameA > nameB) return 1 * order;
                 return 0;
