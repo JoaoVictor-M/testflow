@@ -89,7 +89,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      packages: write
       id-token: write
     env:
       RELEASE_TAG: ${{ needs.validate.outputs.tag }}

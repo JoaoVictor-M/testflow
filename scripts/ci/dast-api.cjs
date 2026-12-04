@@ -1,7 +1,8 @@
 // Authenticated part of the full DAST scan, against the disposable stack only. .zap/endpoints.json is
 // the inventory of endpoints and profiles; the backend tests keep it equal to the registered routes.
-//   seed <report dir> <secret dir>      creates synthetic accounts and data, writes one API
-//                                       description per profile and the token of each session
+//   seed <report dir> <secret dir>      creates synthetic accounts and data, makes one valid call to
+//                                       every endpoint of each profile, writes one API description per
+//                                       profile and the token of each session
 //   coverage <profile> <backend log>    fails unless the scan exercised the whole scope of the profile
 const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
@@ -48,6 +49,9 @@ const buildOpenApi = (inventory, profile, ids, url) => {
     return { openapi: '3.0.3', info: { title: `TestFlow (${profile})`, version: '1' }, servers: [{ url }], paths };
 };
 
+// A limited (429) or broken (5xx) answer says nothing about the endpoint behind it.
+const answered = (status) => status !== 429 && status < 500;
+
 // The request log carries the route template; a route registered for two paths logs both.
 const requests = (logLines) => logLines.flatMap((text) => {
     try {
@@ -67,25 +71,45 @@ const coverageGaps = (inventory, profile, logLines) => {
         const statuses = seen.filter(({ method, routes }) => method === endpoint.method && routes.includes(endpoint.path))
             .map(({ status }) => status);
         if (profile !== 'anonymous') {
-            return statuses.some((status) => status !== 401 && status !== 403)
+            return statuses.some((status) => answered(status) && status !== 401 && status !== 403)
                 ? [] : [`${name(endpoint)}: never accepted for ${profile}`];
         }
         if (statuses.length === 0) return [`${name(endpoint)}: never requested`];
-        const accepted = endpoint.access === 'public' ? undefined : statuses.find((status) => status !== 401);
-        return accepted ? [`${name(endpoint)}: answered anonymous with ${accepted}`] : [];
+        if (endpoint.access === 'public') {
+            return statuses.some(answered) ? [] : [`${name(endpoint)}: never answered anonymous`];
+        }
+        const leaked = statuses.find((status) => status !== 401);
+        return leaked ? [`${name(endpoint)}: answered anonymous with ${leaked}`] : [];
     });
+};
+
+// One valid call per endpoint of the profile: reads, then changes, then removals from the last listed
+// to the first, so that children go before their parents. Without "expect", valid means success.
+const probePlan = (inventory, profile) => {
+    const scope = scanScope(inventory, profile);
+    const ordered = [
+        ...scope.filter(({ method }) => method === 'GET'),
+        ...scope.filter(({ method }) => method !== 'GET' && method !== 'DELETE'),
+        ...scope.filter(({ method }) => method === 'DELETE').reverse()
+    ];
+    return ordered.map((endpoint) => ({
+        endpoint,
+        expect: profile === 'anonymous' && endpoint.access !== 'public' ? 401 : endpoint.expect
+    }));
 };
 
 // Satisfies the password rules: upper case, lower case, digit and symbol.
 const newPassword = () => `Aa1@${randomBytes(16).toString('hex')}`;
 
-const client = (base) => async (method, route, { token, body, form, expect = 200 } = {}) => {
+const client = (base) => async (method, route, { token, body, form, expect } = {}) => {
     const headers = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body) headers['Content-Type'] = 'application/json';
     const response = await fetch(`${base}${route}`, { method, headers, body: form ?? (body && JSON.stringify(body)) });
     // Never print bodies: they may carry tokens.
-    if (response.status !== expect) throw new Error(`${method} ${route}: expected ${expect}, got ${response.status}`);
+    if (expect ? response.status !== expect : !response.ok) {
+        throw new Error(`${method} ${route}: expected ${expect ?? 'success'}, got ${response.status}`);
+    }
     return (response.headers.get('content-type') ?? '').includes('json') ? response.json() : null;
 };
 
@@ -101,6 +125,12 @@ const createAccount = async (api, token, label, role) => {
     return { id: user._id, username: user.username, password };
 };
 
+const evidenceForm = () => {
+    const form = new FormData();
+    form.append('file', new Blob(['evidencia sintetica'], { type: 'text/plain' }), 'evidencia.txt');
+    return form;
+};
+
 // Each profile gets its own catalogue, so that one scan deleting data does not empty the next.
 const createCatalogue = async (api, token, label) => {
     const project = await api('POST', '/api/projects', { token, expect: 201, body: { title: `Projeto ${label}` } });
@@ -110,18 +140,19 @@ const createCatalogue = async (api, token, label) => {
     const scenario = await api('POST', '/api/scenarios', {
         token, expect: 201, body: { title: `Cenário ${label}`, description: 'Sintético', steps: ['Passo'], expectedResult: 'Ok', demanda: demanda._id }
     });
-    const form = new FormData();
-    form.append('file', new Blob(['evidencia sintetica'], { type: 'text/plain' }), 'evidencia.txt');
-    const { evidences } = await api('POST', `/api/demandas/${demanda._id}/evidence`, { token, form, expect: 201 });
+    const { evidences } = await api('POST', `/api/demandas/${demanda._id}/evidence`, { token, form: evidenceForm(), expect: 201 });
     return { projectId: project._id, demandaId: demanda._id, scenarioId: scenario._id, evidenceId: evidences[0]._id };
 };
 
-// Readiness of the target as each profile sees it: every read in its scope answers 200.
-const probeReads = async (api, inventory, role, token, ids) => {
-    for (const endpoint of scanScope(inventory, role).filter(({ method }) => method === 'GET')) {
-        const route = endpoint.path.replace(/:(\w+)/g, (_, key) => fill(endpoint.params[key], ids));
+const probe = async (api, inventory, profile, token, ids) => {
+    for (const { endpoint, expect } of probePlan(inventory, profile)) {
+        const route = endpoint.path.replace(/:(\w+)/g, (_, key) => fill(endpoint.params?.[key] ?? `{${key}}`, ids));
         const query = new URLSearchParams(fill(endpoint.query ?? {}, ids)).toString();
-        await api('GET', query ? `${route}?${query}` : route, { token });
+        await api(endpoint.method, query ? `${route}?${query}` : route, {
+            token, expect,
+            body: endpoint.body && fill(endpoint.body, ids),
+            form: endpoint.upload ? evidenceForm() : undefined
+        });
     }
 };
 
@@ -137,18 +168,22 @@ const seed = async ({ base, setupCode, reportDir, secretDir }) => {
     const adminToken = await login(api, username, password);
     const accounts = { admin: { username, password } };
     for (const role of ['analyst', 'viewer']) accounts[role] = await createAccount(api, adminToken, role, role);
-    // The account the admin scan changes and removes is never one of the scanning sessions.
+    // The accounts the probe and the admin scan change and remove are never one of the sessions.
     const target = await createAccount(api, adminToken, 'alvo', 'viewer');
+    const probeTarget = await createAccount(api, adminToken, 'sonda', 'viewer');
 
     for (const role of ROLES) {
-        const ids = { ...await createCatalogue(api, adminToken, role), userId: target.id };
+        // The probe consumes a catalogue of its own: the scan starts from untouched data.
+        const probeIds = { ...await createCatalogue(api, adminToken, `sonda-${role}`), userId: probeTarget.id, label: `valida-${role}` };
+        const ids = { ...await createCatalogue(api, adminToken, role), userId: target.id, label: role };
         const account = accounts[role];
         await api('POST', '/api/auth/logout', { token: await login(api, account.username, account.password) });
         const token = await login(api, account.username, account.password);
-        await probeReads(api, inventory, role, token, ids);
+        await probe(api, inventory, role, token, probeIds);
         fs.writeFileSync(path.join(secretDir, `zap-${role}.env`), `ZAP_AUTH_HEADER_VALUE=Bearer ${token}\n`, { mode: 0o600 });
         fs.writeFileSync(path.join(reportDir, `openapi-${role}.json`), JSON.stringify(buildOpenApi(inventory, role, ids, base)));
         if (role === 'admin') {
+            await probe(api, inventory, 'anonymous', undefined, ids);
             fs.writeFileSync(path.join(reportDir, 'openapi-anonymous.json'), JSON.stringify(buildOpenApi(inventory, 'anonymous', ids, base)));
         }
     }
@@ -178,4 +213,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { buildOpenApi, coverageGaps, scanScope };
+module.exports = { buildOpenApi, coverageGaps, probePlan, scanScope };

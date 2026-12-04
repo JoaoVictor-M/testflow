@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { buildOpenApi, coverageGaps, scanScope } = require('../ci/dast-api.cjs');
+const { buildOpenApi, coverageGaps, probePlan, scanScope } = require('../ci/dast-api.cjs');
 
 const INVENTORY = [
     { method: 'GET', path: '/api/open', access: 'public' },
@@ -47,4 +47,34 @@ test('anonymous must reach every logged endpoint and be refused by every protect
     assert.deepEqual(coverageGaps(INVENTORY, 'anonymous', [...refused, line('GET', '/api/items', 200)]),
         ['GET /api/items: answered anonymous with 200']);
     assert.deepEqual(coverageGaps(INVENTORY, 'anonymous', refused.slice(1)), ['GET /api/open: never requested']);
+});
+
+test('a limited or broken answer is not coverage', () => {
+    const items = line('GET', '/api/items', 200);
+
+    for (const status of [429, 500, 503]) {
+        assert.deepEqual(coverageGaps(INVENTORY, 'admin', [items, line('POST', '/api/items/:id', status)]),
+            ['POST /api/items/:id: never accepted for admin'], String(status));
+        assert.deepEqual(coverageGaps(INVENTORY, 'anonymous', [line('GET', '/api/open', status),
+            line('POST', '/api/items/:id', 401), line('GET', '/api/items', 401), line('POST', '/api/logout', 401)]),
+        ['GET /api/open: never answered anonymous'], String(status));
+    }
+    assert.deepEqual(coverageGaps(INVENTORY, 'viewer', [line('GET', '/api/items', 429), items]), []);
+});
+
+test('every endpoint of a profile gets one valid call, with removals last and children first', () => {
+    const inventory = [
+        { method: 'DELETE', path: '/api/parents/:id', access: ['admin'] },
+        { method: 'DELETE', path: '/api/children/:id', access: ['admin'] },
+        { method: 'POST', path: '/api/parents', access: ['admin'] },
+        { method: 'GET', path: '/api/parents', access: ['admin'] },
+        { method: 'POST', path: '/api/open', access: 'public', expect: 400 }
+    ];
+    const plan = (profile) => probePlan(inventory, profile)
+        .map(({ endpoint, expect }) => `${endpoint.method} ${endpoint.path} ${expect ?? 'ok'}`);
+
+    assert.deepEqual(plan('admin'), ['GET /api/parents ok', 'POST /api/parents ok',
+        'DELETE /api/children/:id ok', 'DELETE /api/parents/:id ok']);
+    assert.deepEqual(plan('anonymous'), ['GET /api/parents 401', 'POST /api/parents 401', 'POST /api/open 400',
+        'DELETE /api/children/:id 401', 'DELETE /api/parents/:id 401']);
 });
