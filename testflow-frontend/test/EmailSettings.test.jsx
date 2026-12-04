@@ -58,3 +58,35 @@ test('falha ao salvar não escreve no console a requisição com a senha', async
     expect(toastError).toHaveBeenCalledWith('Servidor não permitido.');
     expect(log).not.toHaveBeenCalled();
 });
+
+test('impede salvar plataformas duplicadas e reflete URLs normalizadas ao salvar', async () => {
+    const user = userEvent.setup();
+    const toastError = vi.spyOn(toast, 'error').mockImplementation(() => {});
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+        data: { data: { Redmine: 'https://redmine.example.test/issues/' } },
+    });
+    render(<EmailSettings />);
+
+    const addBtn = await screen.findByRole('button', { name: '+ Adicionar Nova URL' });
+    await user.click(addBtn);
+    await user.click(addBtn);
+
+    const names = screen.getAllByPlaceholderText('Plataforma (Ex: Bitrix)');
+    const urls = screen.getAllByPlaceholderText('URL Base (Ex: https://bitrix.../)');
+    await user.type(names[0], 'Redmine');
+    await user.type(urls[0], 'https://redmine.example.test/issues');
+    await user.type(names[1], 'redmine');
+    await user.type(urls[1], 'https://outro.example.test/');
+
+    const [, saveAllowlist] = screen.getAllByRole('button', { name: 'Salvar' });
+    await user.click(saveAllowlist);
+    expect(post).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith('Plataforma duplicada: redmine.');
+
+    const removeBtns = screen.getAllByTitle('Remover regra');
+    await user.click(removeBtns[1]);
+    await user.click(saveAllowlist);
+
+    expect(post).toHaveBeenCalledWith('/config/allowlist', { Redmine: 'https://redmine.example.test/issues' }, expect.anything());
+    expect(await screen.findByDisplayValue('https://redmine.example.test/issues/')).toBeInTheDocument();
+});

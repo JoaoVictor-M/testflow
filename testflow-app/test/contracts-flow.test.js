@@ -128,8 +128,12 @@ describe('projetos, demandas e cenários', () => {
             assert.equal(incomplete.status, 400);
         });
 
-        test('registra o link do Mantis ao marcar o cenário Com Erro', async () => {
+        test('registra o link autorizado ao marcar o cenário Com Erro', async () => {
             const { scenario } = await createCatalog('mantis');
+            const configured = await call('post', '/api/config/allowlist', admin.token)
+                .send({ Mantis: 'https://mantis.example.test/' });
+            assert.equal(configured.status, 200);
+
             const failed = await call('patch', `/api/scenarios/${scenario._id}/status`, analyst.token)
                 .send({ status: 'Com Erro', mantisLink: 'https://mantis.example.test/1' });
 

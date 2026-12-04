@@ -12,6 +12,7 @@ process.env.ALLOWLIST_PATH = path.join(allowlistDir, 'allowlist.json');
 const { call, createCatalog, createEvidenceTracker, createProfiles, evidenceRoot, tokenFor } = require('./support/api');
 const { connectTo, dropAndDisconnect } = require('./support/database');
 const AuditLog = require('../models/AuditLog');
+const { logAllowlistChange } = require('../services/auditService');
 const Demanda = require('../models/Demanda');
 const Project = require('../models/Project');
 const User = require('../models/User');
@@ -40,13 +41,11 @@ describe('trilha de auditoria', () => {
     const listAudit = async (query = '') => (await call('get', `/api/audit${query}`, admin.token)).body.data;
     const saveAllowlist = (body, token = admin.token) => call('post', '/api/config/allowlist', token).send(body);
 
-    test('mudança da allowlist registra antes e depois, sem credencial embutida na URL', async () => {
+    test('mudança da allowlist registra autor, antes e depois', async () => {
         await saveAllowlist({ 'Jira v2.0': 'https://jira.example.test/browse/' });
         await AuditLog.deleteMany({});
 
-        const response = await saveAllowlist({
-            Mantis: 'https://bot:segredo-sintetico@mantis.example.test/view.php?id=', Outro: { senha: 'segredo-sintetico' }
-        });
+        const response = await saveAllowlist({ Mantis: 'https://mantis.example.test/view.php?id=' });
 
         assert.equal(response.status, 200);
         const [entry, ...rest] = await listAudit('?menu=Allowlist');
@@ -54,33 +53,31 @@ describe('trilha de auditoria', () => {
         assert.equal(entry.action, 'UPDATE');
         assert.deepEqual(entry.actor, { name: 'Fixture admin', username: 'fixture.admin' });
         assert.deepEqual(entry.details.old, { 'Jira v2.0': 'https://jira.example.test/browse/' });
-        assert.deepEqual(entry.details.new, {
-            Mantis: 'https://***@mantis.example.test/view.php?***', Outro: '[valor não textual]'
-        });
-        assert.equal(JSON.stringify(entry).includes('segredo-sintetico'), false);
+        assert.deepEqual(entry.details.new, { Mantis: 'https://mantis.example.test/view.php?***' });
     });
 
-    test('parâmetros e fragmento da URL não entram no registro', async () => {
-        await saveAllowlist({});
-        await AuditLog.deleteMany({});
-        const urls = {
+    // O catálogo já recusa credencial e fragmento; o registro mascara de novo porque o valor
+    // anterior pode vir de uma lista legada migrada sem essa validação.
+    test('credencial, parâmetros e fragmento da URL não entram no registro', async () => {
+        const account = await User.findOne({ username: 'fixture.admin' }).lean();
+        const author = { userId: String(account._id), name: account.name, username: account.username };
+        const legacy = {
+            Mantis: 'https://bot:segredo-sintetico@mantis.example.test/view.php?id=',
             Consulta: 'https://a.example.test/x?token=segredo-sintetico',
             Fragmento: 'https://b.example.test/x#access_token=segredo-sintetico',
-            Ambos: 'https://c.example.test/x?key=segredo-sintetico#segredo-sintetico'
+            Outro: { senha: 'segredo-sintetico' }
         };
 
-        await saveAllowlist(urls);
-        await saveAllowlist({});
+        await logAllowlistChange(author, legacy, {});
 
-        const entries = await AuditLog.find({ entity: 'Allowlist' }).sort({ createdAt: 1 }).lean();
-        const masked = {
+        const [entry] = await AuditLog.find({ entity: 'Allowlist' }).lean();
+        assert.deepEqual(entry.details.old, {
+            Mantis: 'https://***@mantis.example.test/view.php?***',
             Consulta: 'https://a.example.test/x?***',
             Fragmento: 'https://b.example.test/x#***',
-            Ambos: 'https://c.example.test/x?***'
-        };
-        assert.deepEqual(entries[0].details.new, masked);
-        assert.deepEqual(entries[1].details.old, masked);
-        assert.equal(JSON.stringify(entries).includes('segredo-sintetico'), false);
+            Outro: '[valor não textual]'
+        });
+        assert.equal(JSON.stringify(entry).includes('segredo-sintetico'), false);
     });
 
     test('allowlist recusada não gera registro', async () => {

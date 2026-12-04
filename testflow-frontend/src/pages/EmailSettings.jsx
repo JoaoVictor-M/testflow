@@ -132,15 +132,27 @@ function EmailSettings() {
             return;
         }
 
+        const seenNames = new Set();
         const dataObj = {};
-        allowlist.forEach(item => {
-            dataObj[item.key.trim()] = item.value.trim();
-        });
+        for (const item of allowlist) {
+            const name = item.key.trim();
+            const canonical = name.toLowerCase();
+            if (seenNames.has(canonical)) {
+                toast.error(`Plataforma duplicada: ${name}.`);
+                setSavingAllowlist(false);
+                return;
+            }
+            seenNames.add(canonical);
+            dataObj[name] = item.value.trim();
+        }
 
         try {
-            await api.post('/config/allowlist', dataObj, {
+            const response = await api.post('/config/allowlist', dataObj, {
                 headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
             });
+            if (response?.data?.data && typeof response.data.data === 'object') {
+                setAllowlist(Object.entries(response.data.data).map(([k, v]) => ({ key: k, value: v })));
+            }
             toast.success('URLs salvas com sucesso!');
         } catch (error) {
             toast.error(error.response?.data?.message || 'Erro ao salvar URLs.');

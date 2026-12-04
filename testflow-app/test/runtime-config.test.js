@@ -489,7 +489,7 @@ describe('Startup, PORT, CORS e URL pública no servidor real', () => {
             assert.equal(email.html.includes('//reset-password'), false);
         }
 
-        // ALLOWLIST_PATH: leitura inicial e escrita em diretório dedicado fora de /app/config.
+        // Catálogo de plataformas: leitura inicial e escrita persistida em MongoDB (sem depender de arquivo gravado no container).
         const allowlistBefore = await fetch(`${base}/api/config/allowlist`, {
             headers: { Authorization: `Bearer ${token}` },
         });
@@ -502,7 +502,7 @@ describe('Startup, PORT, CORS e URL pública no servidor real', () => {
             body: JSON.stringify({ mantis: 'https://mantis.example.test/' }),
         });
         assert.equal(allowlistSave.status, 200);
-        assert.equal(fs.existsSync(allowlistFile), true);
+        assert.equal(fs.existsSync(allowlistFile), false);
 
         const allowlistAfter = await fetch(`${base}/api/config/allowlist`, {
             headers: { Authorization: `Bearer ${token}` },

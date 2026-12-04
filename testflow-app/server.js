@@ -111,37 +111,11 @@ const rowIdentity = (row, index) => {
 
 const EMAIL_TAKEN_MESSAGE = 'Este endereço de email já está cadastrado.';
 
-const DEFAULT_ALLOWLIST_PATH = path.join(__dirname, 'config', 'allowlist.json');
-const ALLOWLIST_PATH = process.env.ALLOWLIST_PATH ? path.resolve(process.env.ALLOWLIST_PATH) : DEFAULT_ALLOWLIST_PATH;
-
-const readAllowlist = async () => {
-    for (const candidate of [ALLOWLIST_PATH, DEFAULT_ALLOWLIST_PATH]) {
-        try {
-            const raw = await fs.promises.readFile(candidate, 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename
-            return JSON.parse(raw);
-        } catch (error) {
-            if (error?.code === 'ENOENT') continue;
-            throw error;
-        }
-    }
-    return null;
-};
-
-const validateLinkDemanda = async (link) => {
-    if (!link) return true;
-    try {
-        const allowlist = await readAllowlist();
-        if (allowlist === null) return true;
-        for (const key in allowlist) {
-            if (link.startsWith(allowlist[key])) {
-                return true;
-            }
-        }
-        return false;
-    } catch {
-        return false;
-    }
-};
+const {
+    getPlatformCatalog,
+    savePlatformCatalog,
+    validateAuthorizedLink,
+} = require('./services/platformCatalogService');
 
 const app = express();
 const helmet = require('helmet');
@@ -837,26 +811,23 @@ app.get('/api/system/version', async (req, res) => {
 
 app.get('/api/config/allowlist', authMiddleware, async (req, res) => {
     try {
-        const data = await readAllowlist();
-        res.json(data ?? {});
-    } catch {
-        res.status(500).json({ message: 'Erro ao carregar allowlist' });
+        const data = await getPlatformCatalog();
+        res.json(data);
+    } catch (error) {
+        logger.error('Erro ao carregar allowlist', { err: error });
+        res.status(503).json({ message: 'Catálogo de plataformas indisponível.' });
     }
 });
 
 app.post('/api/config/allowlist', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
-        const newData = req.body;
-        if (!newData || typeof newData !== 'object') {
-            return res.status(400).json({ message: 'Formato inválido. Esperado um objeto JSON.' });
-        }
-        await fs.promises.mkdir(path.dirname(ALLOWLIST_PATH), { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
-        // Uma lista ilegível não impede a gravação que a corrige.
-        const previous = await readAllowlist().catch(() => null);
-        await fs.promises.writeFile(ALLOWLIST_PATH, JSON.stringify(newData, null, 2), 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename
-        await logAllowlistChange(req.user, previous, newData);
-        res.json({ message: 'Allowlist atualizada com sucesso', data: newData });
+        const { previousMap, currentMap } = await savePlatformCatalog(req.body);
+        await logAllowlistChange(req.user, previousMap, currentMap);
+        res.json({ message: 'Allowlist atualizada com sucesso', data: currentMap });
     } catch (error) {
+        if (error?.code === 'INVALID_PLATFORM_CATALOG' || error?.code === 'INVALID_PLATFORM_URL') {
+            return res.status(400).json({ message: error.message });
+        }
         logger.error('Erro ao salvar allowlist', { err: error });
         res.status(500).json({ message: 'Erro ao salvar allowlist' });
     }
@@ -864,15 +835,23 @@ app.post('/api/config/allowlist', authMiddleware, roleMiddleware(['admin']), asy
 
 app.post('/api/demandas', authMiddleware, roleMiddleware(['admin', 'analyst']), acceptBody(DEMANDA_FIELDS), async (req, res) => {
     try {
-        if (!await validateLinkDemanda(req.body.linkDemanda)) {
-            return res.status(400).json({ message: 'URL de demanda não permitida pela allowlist configurada.' });
+        let normalizedLink = req.body.linkDemanda;
+        if (normalizedLink !== undefined && normalizedLink !== '') {
+            const linkCheck = await validateAuthorizedLink(normalizedLink);
+            if (linkCheck.unavailable) {
+                return res.status(503).json({ message: 'Catálogo de plataformas indisponível no momento.' });
+            }
+            if (!linkCheck.allowed) {
+                return res.status(400).json({ message: 'URL de demanda não permitida pela allowlist configurada.' });
+            }
+            normalizedLink = linkCheck.normalizedUrl;
         }
         const responsavelIds = await findOrCreateResponsaveis(req.body.responsaveis);
         const newDemanda = new Demanda({
             demandaId: req.body.demandaId,
             nome: req.body.nome,
             tempoEstimado: req.body.tempoEstimado,
-            linkDemanda: req.body.linkDemanda,
+            linkDemanda: normalizedLink,
             status: req.body.status,
             project: req.body.project,
             responsaveis: responsavelIds
@@ -904,13 +883,23 @@ app.get('/api/demandas', authMiddleware, acceptQuery({ projectId: 'id' }), async
 });
 app.put('/api/demandas/:id', authMiddleware, roleMiddleware(['admin', 'analyst']), requireIds, acceptBody(DEMANDA_FIELDS), async (req, res) => {
     try {
-        if (!await validateLinkDemanda(req.body.linkDemanda)) {
-            return res.status(400).json({ message: 'URL de demanda não permitida pela allowlist configurada.' });
-        }
         const oldDemanda = await Demanda.findById(req.params.id).lean();
         if (!oldDemanda) return res.status(404).json({ message: 'Demanda não encontrada' });
         const { project, responsaveis, ...demandaData } = req.body;
         if (!keepsParent(project, oldDemanda.project)) return res.status(400).json({ message: PARENT_CHANGE_MESSAGE });
+        if (demandaData.linkDemanda !== undefined && demandaData.linkDemanda !== '') {
+            // Link legado mantido inalterado na edição de outros campos é preservado; novos destinos exigem catálogo.
+            if (demandaData.linkDemanda !== (oldDemanda.linkDemanda || '')) {
+                const linkCheck = await validateAuthorizedLink(demandaData.linkDemanda);
+                if (linkCheck.unavailable) {
+                    return res.status(503).json({ message: 'Catálogo de plataformas indisponível no momento.' });
+                }
+                if (!linkCheck.allowed) {
+                    return res.status(400).json({ message: 'URL de demanda não permitida pela allowlist configurada.' });
+                }
+                demandaData.linkDemanda = linkCheck.normalizedUrl;
+            }
+        }
         if (responsaveis) demandaData.responsaveis = await findOrCreateResponsaveis(responsaveis);
         const setFields = { ...demandaData };
         const updateOptions = { new: true, runValidators: true };
@@ -1027,11 +1016,28 @@ app.patch('/api/scenarios/:id/status', authMiddleware, roleMiddleware(['admin', 
     try {
         const { status, mantisLink } = req.body;
         const scenarioId = req.params.id;
+        let normalizedErrorLink = '';
+        if (status === 'Com Erro') {
+            if (typeof mantisLink !== 'string' || !mantisLink.trim()) {
+                return res.status(400).json({ message: 'Link do erro é obrigatório para marcar o cenário como Com Erro.' });
+            }
+            const linkCheck = await validateAuthorizedLink(mantisLink);
+            if (linkCheck.unavailable) {
+                return res.status(503).json({ message: 'Catálogo de plataformas indisponível no momento.' });
+            }
+            if (!linkCheck.allowed) {
+                return res.status(400).json({ message: 'URL de erro não permitida pela allowlist configurada.' });
+            }
+            normalizedErrorLink = linkCheck.normalizedUrl;
+        }
         const updateData = {
             status: status,
-            mantisLink: status === 'Com Erro' ? mantisLink : ''
+            mantisLink: normalizedErrorLink
         };
         const oldScenario = await Scenario.findById(scenarioId).lean();
+        if (!oldScenario) {
+            return res.status(404).json({ message: 'Cenário não encontrado' });
+        }
         const updatedScenario = await Scenario.findByIdAndUpdate(
             scenarioId,
             updateData,
@@ -1709,9 +1715,10 @@ const start = () => {
         socketTimeoutMS: runtimeConfig.mongoSocketTimeoutMs,
     };
 
-    // Instalação anterior fica marcada como configurada já na primeira conexão.
+    // Instalação anterior fica marcada como configurada já na primeira conexão e migra catálogo legado.
     mongoose.connection.once('connected', () => {
         isSetupCompleted().catch((err) => logger.error('Falha ao registrar o estado da configuração', { err }));
+        getPlatformCatalog().catch((err) => logger.error('Falha ao migrar catálogo de plataformas na inicialização', { err }));
     });
 
     const mongoConnector = connectWithRetry({

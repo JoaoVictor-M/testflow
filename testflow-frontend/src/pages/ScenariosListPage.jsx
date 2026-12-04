@@ -7,6 +7,7 @@ import MantisModal from '../components/MantisModal';
 import { Dialog, Transition, Popover } from '@headlessui/react';
 import toast from 'react-hot-toast/headless';
 import ConfirmationModal from '../components/ConfirmationModal';
+import { isSafeHttpUrl } from '../utils/platformLinks';
 
 // --- ÍCONES ---
 const EditIcon = () => (
@@ -193,8 +194,7 @@ function ScenariosListPage() {
       );
       toast.success('Erro reportado com sucesso!');
     } catch (err) {
-      toast.error('Erro ao salvar o link do Mantis.');
-      console.error(err);
+      toast.error(err?.response?.data?.message || 'Erro ao salvar o link do erro.');
       throw err;
     }
   };
@@ -356,12 +356,12 @@ function ScenariosListPage() {
                   </h3>
                 </div>
                 <div className="flex items-center space-x-3 flex-shrink-0">
-                  {scenario.mantisLink && (
+                  {isSafeHttpUrl(scenario.mantisLink) && (
                     <a
                       href={scenario.mantisLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title="Ver bug no Mantis"
+                      title="Ver link do erro"
                       onClick={(e) => e.stopPropagation()}
                       className="p-1 rounded-full text-blue-600 hover:bg-blue-100 dark:text-blue-400 dark:hover:bg-blue-900/30"
                     >
@@ -401,9 +401,9 @@ function ScenariosListPage() {
                     <h4 className="font-semibold text-gray-700 dark:text-gray-200">Resultado Esperado:</h4>
                     <p className="text-gray-600 dark:text-gray-400">{scenario.expectedResult}</p>
                   </div>
-                  {scenario.mantisLink && (
+                  {isSafeHttpUrl(scenario.mantisLink) && (
                     <div className="mt-3">
-                      <h4 className="font-semibold text-red-700 dark:text-red-400">Link do Bug (Mantis):</h4>
+                      <h4 className="font-semibold text-red-700 dark:text-red-400">Link do erro:</h4>
                       <a href={scenario.mantisLink} target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline break-all">
                         {scenario.mantisLink}
                       </a>
