@@ -16,7 +16,10 @@ const userSchema = new mongoose.Schema({
     },
     email: {
         type: String,
-        required: true,
+        // Contas anteriores ao campo continuam editáveis; contas novas sempre o informam.
+        required() {
+            return this.isNew || this.isModified('email');
+        },
         unique: true,
         trim: true,
         lowercase: true,
