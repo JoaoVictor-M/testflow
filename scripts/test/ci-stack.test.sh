@@ -9,6 +9,7 @@ mkdir -p "$tmp/repo/scripts/ci" "$tmp/bin"
 for script in stack.sh dast-full.sh e2e.sh dast-baseline.sh; do
   cp "$root/scripts/ci/$script" "$tmp/repo/scripts/ci/$script"
 done
+cp "$root/scripts/check.sh" "$tmp/repo/scripts/check.sh" # dast-full reads the pinned Node image from it
 
 cat > "$tmp/bin/docker" <<'EOF'
 #!/bin/sh
@@ -54,6 +55,14 @@ grep -q 'zap-full-scan.py -t http://backend-service:3000 -r report_html.html' "$
 cleaned
 echo 'ok - dast-full runs on isolated production+test layers and cleans up'
 
+grep -q 'node:[0-9.]*@sha256:[0-9a-f]* node scripts/ci/dast-api.cjs seed reports/zap /secrets' "$tmp/docker.log"
+for profile in anonymous viewer analyst admin; do
+  grep -q -- "--env-file .*/zap-$profile.env .*zap-api-scan.py .* sh -t openapi-$profile.json -f openapi -r api-$profile.html" "$tmp/docker.log"
+  grep -q "node scripts/ci/dast-api.cjs coverage $profile /secrets/backend.log" "$tmp/docker.log"
+done
+! grep -qF 'FIXTU-RECOD-EFIXT-URECD' "$tmp/docker.log"
+echo 'ok - dast-full scans and measures every profile and keeps the setup code off the command line'
+
 run_target dast-full.sh @never@
 [ "$first_project" = "$(cat "$tmp/project")" ]
 cp -R "$tmp/repo" "$tmp/Other Tree"
@@ -61,7 +70,7 @@ TARGET_DIR="$tmp/Other Tree" run_target dast-full.sh @never@
 [ "$(cat "$tmp/project")" = 'testflow-teste-other-tree' ]
 echo 'ok - project name is fixed per worktree and distinct across worktrees'
 
-for failure in 'up -d' zap-full-scan.py 'logs mongodb-service' 'down -v --rmi local --remove-orphans'; do
+for failure in 'up -d' zap-full-scan.py 'node setup-code.js' 'dast-api.cjs seed' 'openapi-viewer.json' 'coverage admin' 'logs mongodb-service' 'down -v --rmi local --remove-orphans'; do
   if run_target dast-full.sh "$failure"; then echo "FAIL - dast-full accepted failure: $failure" >&2; exit 1; fi
   cleaned
   [ "$failure" != 'up -d' ] || ! grep -q 'zap-full-scan.py' "$tmp/docker.log"
