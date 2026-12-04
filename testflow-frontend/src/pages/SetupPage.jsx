@@ -78,7 +78,7 @@ const SetupPage = () => {
                     <Field label="Código de ativação" autoComplete="off" spellCheck={false} {...bind('code')} />
                     <p className="text-xs text-gray-600 dark:text-gray-400">
                         Quem administra o servidor gera o código, válido por 15 minutos, com:
-                        <code className="mt-1 block break-all rounded-md bg-gray-100 dark:bg-neutral-800 px-2 py-1.5 text-gray-800 dark:text-gray-200">{SETUP_COMMAND}</code>
+                        <code className="mt-1 block break-words rounded-md bg-gray-100 dark:bg-neutral-800 px-2 py-1.5 text-gray-800 dark:text-gray-200">{SETUP_COMMAND}</code>
                     </p>
 
                     {error && (
