@@ -502,7 +502,7 @@ describe('Startup, PORT, CORS e URL pública no servidor real', () => {
             body: JSON.stringify({ mantis: 'https://mantis.example.test/' }),
         });
         assert.equal(allowlistSave.status, 200);
-        assert.equal(fs.existsSync(allowlistFile), false);
+        assert.equal(fs.existsSync(allowlistFile), false); // eslint-disable-line security/detect-non-literal-fs-filename
 
         const allowlistAfter = await fetch(`${base}/api/config/allowlist`, {
             headers: { Authorization: `Bearer ${token}` },

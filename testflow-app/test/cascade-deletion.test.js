@@ -51,9 +51,9 @@ describe('exclusão em cascata de projeto, demanda e cenário com limpeza de arq
         const dir = tracker.track(path.join(evidenceRoot, `${safeId}_${safeName}`));
         let filePath = null;
         if (createFile && filename && !filename.includes('..') && !filename.includes('/')) {
-            fs.mkdirSync(dir, { recursive: true });
+            fs.mkdirSync(dir, { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
             filePath = path.join(dir, filename);
-            fs.writeFileSync(filePath, 'conteudo');
+            fs.writeFileSync(filePath, 'conteudo'); // eslint-disable-line security/detect-non-literal-fs-filename
         }
         return { project, demanda, scenario, dir, filePath };
     };
@@ -68,7 +68,7 @@ describe('exclusão em cascata de projeto, demanda e cenário com limpeza de arq
         const delScenario = await call('delete', `/api/scenarios/${scenarioOnly.scenario._id}`, profiles.admin.token);
         assert.equal(delScenario.status, 200);
         assert.equal(await Scenario.exists({ _id: scenarioOnly.scenario._id }), null);
-        assert.equal(fs.existsSync(scenarioOnly.filePath), true);
+        assert.equal(fs.existsSync(scenarioOnly.filePath), true); // eslint-disable-line security/detect-non-literal-fs-filename
 
         const demandaTarget = await createHierarchy({
             suffix: `${tracker.prefix}-dm`,
@@ -80,8 +80,8 @@ describe('exclusão em cascata de projeto, demanda e cenário com limpeza de arq
         assert.equal(delDemanda.status, 200);
         assert.equal(await Demanda.exists({ _id: demandaTarget.demanda._id }), null);
         assert.equal(await Scenario.exists({ _id: demandaTarget.scenario._id }), null);
-        assert.equal(fs.existsSync(demandaTarget.filePath), false);
-        assert.equal(fs.existsSync(demandaTarget.dir), false);
+        assert.equal(fs.existsSync(demandaTarget.filePath), false); // eslint-disable-line security/detect-non-literal-fs-filename
+        assert.equal(fs.existsSync(demandaTarget.dir), false); // eslint-disable-line security/detect-non-literal-fs-filename
 
         const projectTarget = await createHierarchy({
             suffix: `${tracker.prefix}-pj`,
@@ -94,8 +94,8 @@ describe('exclusão em cascata de projeto, demanda e cenário com limpeza de arq
         assert.equal(await Project.exists({ _id: projectTarget.project._id }), null);
         assert.equal(await Demanda.exists({ _id: projectTarget.demanda._id }), null);
         assert.equal(await Scenario.exists({ _id: projectTarget.scenario._id }), null);
-        assert.equal(fs.existsSync(projectTarget.filePath), false);
-        assert.equal(fs.existsSync(projectTarget.dir), false);
+        assert.equal(fs.existsSync(projectTarget.filePath), false); // eslint-disable-line security/detect-non-literal-fs-filename
+        assert.equal(fs.existsSync(projectTarget.dir), false); // eslint-disable-line security/detect-non-literal-fs-filename
     });
 
     test('arquivo ainda referenciado por outra demanda não é apagado e arquivo já ausente não gera erro', async () => {
@@ -118,7 +118,7 @@ describe('exclusão em cascata de projeto, demanda e cenário com limpeza de arq
 
         const delFirst = await call('delete', `/api/demandas/${first.demanda._id}`, profiles.admin.token);
         assert.equal(delFirst.status, 200);
-        assert.equal(fs.existsSync(first.filePath), true);
+        assert.equal(fs.existsSync(first.filePath), true); // eslint-disable-line security/detect-non-literal-fs-filename
         assert.ok(await Demanda.exists({ _id: second.demanda._id }));
 
         // Arquivo já ausente no disco (ENOENT) não falha a exclusão nem registra erro.
@@ -163,9 +163,9 @@ describe('exclusão em cascata de projeto, demanda e cenário com limpeza de arq
     });
 
     test('proteção de caminho impede remoção fora da pasta da demanda', async () => {
-        fs.mkdirSync(evidenceRoot, { recursive: true });
+        fs.mkdirSync(evidenceRoot, { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
         const outsideFile = path.join(evidenceRoot, `fora-${tracker.prefix}.txt`);
-        fs.writeFileSync(outsideFile, 'nao-apagar');
+        fs.writeFileSync(outsideFile, 'nao-apagar'); // eslint-disable-line security/detect-non-literal-fs-filename
         extraFiles.push(outsideFile);
 
         const target = await createHierarchy({
@@ -180,6 +180,6 @@ describe('exclusão em cascata de projeto, demanda e cenário com limpeza de arq
 
         assert.equal(response.status, 200);
         assert.equal(await Demanda.exists({ _id: target.demanda._id }), null);
-        assert.equal(fs.existsSync(outsideFile), true);
+        assert.equal(fs.existsSync(outsideFile), true); // eslint-disable-line security/detect-non-literal-fs-filename
     });
 });

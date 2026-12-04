@@ -15,6 +15,7 @@ module.exports = [
         },
         rules: {
             "no-console": "warn",
+            // Off on purpose: it flags every computed property access, validated or not.
             "security/detect-object-injection": "off",
             "no-unused-vars": "warn"
         }

@@ -227,7 +227,7 @@ describe('primeira configuração administrativa', () => {
 
     test('o comando local imprime só o código na saída e recusa instalação configurada', async () => {
         const { stdout, stderr } = await runCommand();
-        assert.match(stdout, /^[A-Z2-9]{5}(-[A-Z2-9]{5}){3}\n$/);
+        assert.match(stdout, /^[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}\n$/);
         assert.match(stderr, /15 minutos/);
         assert.equal((await submit(form(stdout.trim()))).status, 201);
 

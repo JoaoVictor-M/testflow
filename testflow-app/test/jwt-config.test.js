@@ -227,7 +227,7 @@ describe('Emissão e verificação com configuração única de JWT', () => {
         t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
 
         const dotenvSecret = randomBytes(32).toString('hex');
-        fs.writeFileSync(path.join(tempDir, '.env'), `JWT_SECRET=${dotenvSecret}\n`, { mode: 0o600 });
+        fs.writeFileSync(path.join(tempDir, '.env'), `JWT_SECRET=${dotenvSecret}\n`, { mode: 0o600 }); // eslint-disable-line security/detect-non-literal-fs-filename
 
         const result = await runNode(['-e', authFlowProbe], {
             cwd: tempDir,
@@ -259,7 +259,7 @@ describe('Emissão e verificação com configuração única de JWT', () => {
 
         const previousSecret = randomBytes(32).toString('hex');
         const rotatedSecret = randomBytes(32).toString('hex');
-        fs.writeFileSync(path.join(tempDir, '.env'), `JWT_SECRET=${previousSecret}\n`, { mode: 0o600 });
+        fs.writeFileSync(path.join(tempDir, '.env'), `JWT_SECRET=${previousSecret}\n`, { mode: 0o600 }); // eslint-disable-line security/detect-non-literal-fs-filename
 
         const previousToken = jwt.sign(
             { userId: user._id, username: user.username, name: user.name, role: user.role, sessionVersion: 0 },

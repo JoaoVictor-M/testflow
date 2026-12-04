@@ -143,7 +143,7 @@ describe('identidade estável e consistência de evidências', () => {
     });
 
     test('storageDir inválido não permite fuga do diretório base de evidências', async () => {
-        fs.mkdirSync(evidenceRoot, { recursive: true });
+        fs.mkdirSync(evidenceRoot, { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
         const outsideName = `segredo-trv-${tracker.prefix}.txt`;
         const outsidePath = path.join(evidenceRoot, outsideName);
         fs.writeFileSync(outsidePath, 'conteudo fora da pasta'); // eslint-disable-line security/detect-non-literal-fs-filename

@@ -2,15 +2,15 @@ import { useState, useEffect } from 'react';
 import api from '../api';
 import toast from 'react-hot-toast/headless';
 
+const initialState = {
+  title: '',
+  description: '',
+  steps: '',
+  expectedResult: '',
+};
+
 // 1. RECEBE 'demandaId'
 function ScenarioForm({ demandaId, scenarioToEdit, onSaveSuccess, onClose, isClone }) {
-
-  const initialState = {
-    title: '',
-    description: '',
-    steps: '',
-    expectedResult: '',
-  };
 
   const [formData, setFormData] = useState(initialState);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -19,25 +19,16 @@ function ScenarioForm({ demandaId, scenarioToEdit, onSaveSuccess, onClose, isClo
 
   useEffect(() => {
     if (isEditing) {
-      if (isClone) {
-        setFormData({
-          title: `${scenarioToEdit.title} (Cópia)`,
-          description: scenarioToEdit.description,
-          steps: scenarioToEdit.steps.join('\n'),
-          expectedResult: scenarioToEdit.expectedResult,
-        });
-      } else {
-        setFormData({
-          title: scenarioToEdit.title,
-          description: scenarioToEdit.description,
-          steps: scenarioToEdit.steps.join('\n'),
-          expectedResult: scenarioToEdit.expectedResult,
-        });
-      }
+      setFormData({
+        title: isClone ? `${scenarioToEdit.title} (Cópia)` : scenarioToEdit.title,
+        description: scenarioToEdit.description,
+        steps: scenarioToEdit.steps.join('\n'),
+        expectedResult: scenarioToEdit.expectedResult,
+      });
     } else {
       setFormData(initialState);
     }
-  }, [scenarioToEdit, isEditing]);
+  }, [scenarioToEdit, isEditing, isClone]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;

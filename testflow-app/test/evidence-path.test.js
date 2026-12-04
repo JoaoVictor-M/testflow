@@ -81,7 +81,7 @@ describe('rotas de evidência com nome de arquivo malicioso', () => {
             evidences: [{ filename, originalName: 'x.txt', mimetype: 'text/plain', size: 1 }]
         });
         const pasta = path.join(baseDir, `${demanda.demandaId}_Alvo`);
-        fs.mkdirSync(pasta, { recursive: true });
+        fs.mkdirSync(pasta, { recursive: true }); // eslint-disable-line security/detect-non-literal-fs-filename
         pastasCriadas.push(pasta);
         return { demanda, pasta };
     };
@@ -103,7 +103,7 @@ describe('rotas de evidência com nome de arquivo malicioso', () => {
 
     test('a entrega serve o arquivo que está na pasta da demanda', async () => {
         const alvo = await criarDemanda('1700-ab12-ok.txt');
-        fs.writeFileSync(path.join(alvo.pasta, '1700-ab12-ok.txt'), 'conteudo-dentro');
+        fs.writeFileSync(path.join(alvo.pasta, '1700-ab12-ok.txt'), 'conteudo-dentro'); // eslint-disable-line security/detect-non-literal-fs-filename
 
         const resposta = await pedirArquivo(alvo);
 
@@ -130,11 +130,11 @@ describe('rotas de evidência com nome de arquivo malicioso', () => {
     test('a remoção apaga o arquivo que está na pasta da demanda', async () => {
         const alvo = await criarDemanda('1700-ab12-ok.txt');
         const arquivo = path.join(alvo.pasta, '1700-ab12-ok.txt');
-        fs.writeFileSync(arquivo, 'x');
+        fs.writeFileSync(arquivo, 'x'); // eslint-disable-line security/detect-non-literal-fs-filename
 
         await request(app).delete(`/api/demandas/${alvo.demanda._id}/evidence/${alvo.demanda.evidences[0]._id}`)
             .set('Authorization', `Bearer ${analystToken}`);
 
-        assert.equal(fs.existsSync(arquivo), false);
+        assert.equal(fs.existsSync(arquivo), false); // eslint-disable-line security/detect-non-literal-fs-filename
     });
 });
