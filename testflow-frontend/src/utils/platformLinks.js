@@ -81,7 +81,10 @@ export const isSafeHttpUrl = (rawUrl) => {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
   try {
     const parsed = new URL(rawUrl.trim());
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && Boolean(parsed.hostname)
+      && !parsed.username
+      && !parsed.password;
   } catch {
     return false;
   }

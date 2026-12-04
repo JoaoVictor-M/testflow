@@ -149,6 +149,9 @@ const validateAndNormalizeCatalog = (rawCatalog) => {
             throw createValidationError('Nome de plataforma inválido.');
         }
         const canonicalName = name.toLowerCase();
+        if (FORBIDDEN_KEYS.has(canonicalName)) {
+            throw createValidationError('Nome de plataforma inválido.');
+        }
         if (seenNames.has(canonicalName)) {
             throw createValidationError(`Plataforma duplicada: ${name}.`);
         }

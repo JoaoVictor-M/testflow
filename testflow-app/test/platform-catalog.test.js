@@ -125,6 +125,9 @@ describe('catálogo de plataformas: validação de URLs e catálogo', () => {
         assert.throws(() => validateAndNormalizeCatalog({ Traversal: 'https://a.example.test/issues/../x' }));
         assert.throws(() => validateAndNormalizeCatalog({ Redmine: 'https://a.test/', redmine: 'https://b.test/' }));
         assert.throws(() => validateAndNormalizeCatalog(JSON.parse('{"__proto__":"https://a.test/"}')));
+        assert.throws(() => validateAndNormalizeCatalog({ ' __proto__ ': 'https://a.test/' }));
+        assert.throws(() => validateAndNormalizeCatalog({ '  constructor  ': 'https://a.test/' }));
+        assert.throws(() => validateAndNormalizeCatalog({ ' PROTOTYPE ': 'https://a.test/' }));
     });
 });
 
