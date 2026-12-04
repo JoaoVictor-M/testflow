@@ -156,6 +156,27 @@ describe('fila de e-mails', () => {
         assert.deepEqual(await queued(), []);
     });
 
+    test('mensagem que vence depois da limpeza e antes da reserva não é enviada', async () => {
+        const token = 'e'.repeat(64);
+        await issueToken(token);
+        await PendingEmail.create([
+            message({ subject: 'primeira', nextAttemptAt: ago(3000) }),
+            { ...reset(token), subject: 'redefinição', nextAttemptAt: ago(2000) },
+            message({ subject: 'antiga', nextAttemptAt: ago(2000) })
+        ]);
+        // As outras duas vencem enquanto a primeira está em envio.
+        smtp = async () => {
+            await PendingEmail.updateOne({ subject: 'redefinição' }, { createdAt: ago(61 * MINUTE) });
+            await PendingEmail.updateOne({ subject: 'antiga' }, { createdAt: ago(8 * 24 * 60 * MINUTE) });
+        };
+
+        await emailService.processQueue();
+
+        assert.deepEqual(sent.map(({ subject }) => subject), ['primeira']);
+        await emailService.processQueue();
+        assert.deepEqual(await queued(), []);
+    });
+
     test('link que não abre mais a conta não é reenviado; o vigente é, mesmo em registro antigo', async () => {
         const valid = 'b'.repeat(64);
         await issueToken(valid);

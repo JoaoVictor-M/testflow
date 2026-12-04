@@ -112,9 +112,15 @@ const due = () => ({ nextAttemptAt: { $not: { $gt: new Date() } } });
 
 const newClaim = () => ({ claimId: randomUUID(), nextAttemptAt: new Date(Date.now() + LEASE_MS), lastAttempt: new Date() });
 
-// Atômico: dois workers nunca reservam a mesma mensagem.
+// Redefinição vence antes das demais mensagens.
+const expired = () => {
+    const olderThan = (ms) => ({ $lt: new Date(Date.now() - ms) });
+    return [{ type: 'reset', createdAt: olderThan(RESET_TTL_MS) }, { createdAt: olderThan(MESSAGE_TTL_MS) }];
+};
+
+// Atômico: dois workers nunca reservam a mesma mensagem, e a vencida não é reservada.
 const claimNext = () => PendingEmail.findOneAndUpdate(
-    { ...due(), attempts: { $lt: MAX_ATTEMPTS } },
+    { ...due(), attempts: { $lt: MAX_ATTEMPTS }, $nor: expired() },
     { $set: newClaim(), $inc: { attempts: 1 } },
     { new: true, sort: { nextAttemptAt: 1, createdAt: 1 } }
 );
@@ -332,17 +338,9 @@ const hasLiveLink = async ({ type, html }) => {
     }));
 };
 
-const purgeQueue = () => {
-    const olderThan = (ms) => ({ $lt: new Date(Date.now() - ms) });
-    return PendingEmail.deleteMany({
-        $or: [
-            { status: 'sent' },
-            { type: 'reset', createdAt: olderThan(RESET_TTL_MS) },
-            { createdAt: olderThan(MESSAGE_TTL_MS) },
-            { attempts: { $gte: MAX_ATTEMPTS }, ...due() }
-        ]
-    });
-};
+const purgeQueue = () => PendingEmail.deleteMany({
+    $or: [{ status: 'sent' }, ...expired(), { attempts: { $gte: MAX_ATTEMPTS }, ...due() }]
+});
 
 const processQueue = async () => {
     await purgeQueue();
