@@ -68,18 +68,6 @@ const DOC_CONTENT = {
                             </li>
                         </ul>
                     </section>
-
-                    <section className="bg-gray-50 dark:bg-neutral-800/50 p-5 rounded-xl border border-gray-100 dark:border-neutral-700">
-                        <h4 className="text-base font-bold text-gray-900 dark:text-white mb-2 flex items-center gap-2">
-                            <div className="w-2 h-2 rounded-full bg-indigo-500"></div>
-                            Duplicação Inteligente (Deep Clone)
-                        </h4>
-                        <p className="text-sm text-gray-600 dark:text-gray-400 text-justify leading-relaxed">
-                            O botão <strong>Duplicar</strong> aciona uma cópia profunda. Isso é extremamente útil para <strong>Testes de Regressão</strong> de uma nova versão (ex: v1.0 para v1.1).
-                            <br /><br />
-                            O sistema cria uma cópia do Projeto com todas as demandas e cenários vinculados, mantendo o status de cada um. As evidências (arquivos) não são copiadas, pois a nova versão exigirá novas provas. Demandas e cenários também têm o botão <strong>Duplicar</strong>.
-                        </p>
-                    </section>
                 </div>
             </div>
         )
@@ -166,7 +154,7 @@ const DOC_CONTENT = {
                     <h5 className="font-bold text-gray-800 dark:text-white">Resultado e cópia</h5>
                     <p className="text-justify">
                         Cada cenário tem um resultado: <strong>Aguardando</strong>, <strong>Passou</strong> ou <strong>Com Erro</strong>. Ao registrar um erro, é possível informar o link do registro do problema.
-                        O botão <strong>Duplicar</strong> cria uma cópia do cenário para ser ajustada.
+                        O botão <strong>Duplicar</strong> cria uma cópia do cenário para ser ajustada. A cópia leva só os textos e nasce <strong>Aguardando</strong>, sem link do erro. Projetos e demandas não podem ser duplicados.
                     </p>
                 </div>
             </div>
@@ -359,7 +347,7 @@ const DOC_CONTENT = {
                         <li>
                             <strong className="text-gray-800 dark:text-white block">Monitoramento Contínuo</strong>
                             <span className="text-gray-600 dark:text-gray-400 text-sm text-justify block mt-1">
-                                O sistema registra as operações de <i>Criação</i>, <i>Edição</i> e <i>Exclusão</i> de projetos, demandas, cenários e usuários. Itens duplicados aparecem como criação.
+                                O sistema registra as operações de <i>Criação</i>, <i>Edição</i> e <i>Exclusão</i> de projetos, demandas, cenários e usuários. Cenários duplicados aparecem como criação.
                             </span>
                         </li>
                         <li>

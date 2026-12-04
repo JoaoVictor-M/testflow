@@ -150,7 +150,7 @@ const ServerSelector = ({ value, onChange, isModalOpen }) => {
 };
 
 
-function ProjectForm({ projectToEdit, onSaveSuccess, onClose, isModalOpen, isClone }) {
+function ProjectForm({ projectToEdit, onSaveSuccess, onClose, isModalOpen }) {
 
   const [title, setTitle] = useState('');
   const [status, setStatus] = useState('Não Iniciado');
@@ -163,13 +163,8 @@ function ProjectForm({ projectToEdit, onSaveSuccess, onClose, isModalOpen, isClo
 
   useEffect(() => {
     if (isEditing) {
-      if (isClone) {
-        setTitle(`${projectToEdit.title} (Cópia)`);
-        setStatus(projectToEdit.status); // Keep original status or reset? Plan said keep.
-      } else {
-        setTitle(projectToEdit.title);
-        setStatus(projectToEdit.status);
-      }
+      setTitle(projectToEdit.title);
+      setStatus(projectToEdit.status);
 
       const safeTags = Array.isArray(projectToEdit.tags) ? projectToEdit.tags : [];
       setTags(safeTags.map(tag => ({
@@ -196,7 +191,7 @@ function ProjectForm({ projectToEdit, onSaveSuccess, onClose, isModalOpen, isClo
       setVersions([]);
       setServers([]);
     }
-  }, [projectToEdit, isEditing, isClone]);
+  }, [projectToEdit, isEditing]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -217,14 +212,13 @@ function ProjectForm({ projectToEdit, onSaveSuccess, onClose, isModalOpen, isClo
 
     try {
       let response;
-      if (isEditing && !isClone) {
+      if (isEditing) {
         response = await api.put(`/projects/${projectToEdit._id}`, projectData);
         toast.success('Projeto atualizado com sucesso!');
         onSaveSuccess(response.data, 'update');
       } else {
-        const payload = isClone ? { ...projectData, sourceId: projectToEdit._id } : projectData;
-        response = await api.post('/projects', payload);
-        toast.success(isClone ? 'Projeto duplicado com sucesso!' : 'Projeto criado com sucesso!');
+        response = await api.post('/projects', projectData);
+        toast.success('Projeto criado com sucesso!');
         onSaveSuccess(response.data, 'create');
       }
       onClose();
@@ -316,7 +310,7 @@ function ProjectForm({ projectToEdit, onSaveSuccess, onClose, isModalOpen, isClo
             disabled={isSubmitting}
             className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50"
           >
-            {isSubmitting ? 'Salvando...' : (isEditing && !isClone ? 'Atualizar Projeto' : (isClone ? 'Duplicar Projeto' : 'Salvar Projeto'))}
+            {isSubmitting ? 'Salvando...' : (isEditing ? 'Atualizar Projeto' : 'Salvar Projeto')}
           </button>
         </div>
       </div>

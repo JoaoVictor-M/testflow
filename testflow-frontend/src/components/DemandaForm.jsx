@@ -80,7 +80,7 @@ const ResponsavelSelector = ({ value, onChange, isModalOpen }) => {
 };
 
 
-function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModalOpen, onOpenEvidence, isClone }) {
+function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModalOpen, onOpenEvidence }) {
 
   const [demandaId, setDemandaId] = useState('');
   const [nome, setNome] = useState('');
@@ -107,13 +107,8 @@ function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModal
   // Fields that come from the demand itself. The platform list arriving later must not reset them.
   useEffect(() => {
     if (isEditing) {
-      if (isClone) {
-        setDemandaId(`COPY-${demandaToEdit.demandaId}`);
-        setNome(`${demandaToEdit.nome} (Cópia)`);
-      } else {
-        setDemandaId(demandaToEdit.demandaId);
-        setNome(demandaToEdit.nome);
-      }
+      setDemandaId(demandaToEdit.demandaId);
+      setNome(demandaToEdit.nome);
       setTempoEstimado(demandaToEdit.tempoEstimado || 0);
       setStatus(demandaToEdit.status);
 
@@ -131,7 +126,7 @@ function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModal
       setStatus('Pendente');
       setResponsaveis([]);
     }
-  }, [demandaToEdit, isEditing, isClone]);
+  }, [demandaToEdit, isEditing]);
 
   // The platform and ticket of the link depend on the allowlist, which loads after the form opens.
   useEffect(() => {
@@ -183,14 +178,13 @@ function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModal
 
     try {
       let response;
-      if (isEditing && !isClone) {
+      if (isEditing) {
         response = await api.put(`/demandas/${demandaToEdit._id}`, demandaData);
         toast.success('Demanda atualizada com sucesso!');
         onSaveSuccess(response.data, 'update');
       } else {
-        const payload = isClone ? { ...demandaData, sourceId: demandaToEdit._id } : demandaData;
-        response = await api.post('/demandas', payload);
-        toast.success(isClone ? 'Demanda duplicada com sucesso!' : 'Demanda criada com sucesso!');
+        response = await api.post('/demandas', demandaData);
+        toast.success('Demanda criada com sucesso!');
         onSaveSuccess(response.data, 'create');
       }
       onClose();
@@ -314,7 +308,7 @@ function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModal
             disabled={isSubmitting}
             className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50"
           >
-            {isSubmitting ? 'Salvando...' : (isEditing && !isClone ? 'Atualizar Demanda' : (isClone ? 'Duplicar Demanda' : 'Salvar Demanda'))}
+            {isSubmitting ? 'Salvando...' : (isEditing ? 'Atualizar Demanda' : 'Salvar Demanda')}
           </button>
         </div>
       </div>

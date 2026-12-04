@@ -42,12 +42,6 @@ const TrashIcon = () => (
     <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
   </svg>
 );
-const DuplicateIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
-    <path d="M7 9a2 2 0 012-2h6a2 2 0 012 2v6a2 2 0 01-2 2H9a2 2 0 01-2-2V9z" />
-    <path d="M5 3a2 2 0 00-2 2v6a2 2 0 002 2V5h8a2 2 0 00-2-2H5z" />
-  </svg>
-);
 // --- FIM DOS ÍCONES ---
 
 const getProjectStatusClasses = (status) => {
@@ -81,7 +75,6 @@ function ProjectsListPage() {
   const [reloadCount, setReloadCount] = useState(0);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [projectToEdit, setProjectToEdit] = useState(null);
-  const [isClone, setIsClone] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState(initialContext.searchTerm);
   const [statusFilter, setStatusFilter] = useState(initialContext.statusFilter);
@@ -102,17 +95,10 @@ function ProjectsListPage() {
   };
   const openCreateModal = () => {
     setProjectToEdit(null);
-    setIsClone(false);
     setIsModalOpen(true);
   };
   const openEditModal = (project) => {
     setProjectToEdit(project);
-    setIsClone(false);
-    setIsModalOpen(true);
-  };
-  const openCloneModal = (project) => {
-    setProjectToEdit(project);
-    setIsClone(true);
     setIsModalOpen(true);
   };
 
@@ -494,10 +480,6 @@ function ProjectsListPage() {
                             className="p-1.5 rounded-full text-gray-400 hover:text-blue-600 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-colors">
                             <EditIcon />
                           </button>
-                          <button onClick={(e) => { e.stopPropagation(); openCloneModal(project); }} title="Duplicar Projeto"
-                            className="p-1.5 rounded-full text-gray-400 hover:text-purple-600 hover:bg-purple-100 dark:hover:bg-purple-900/30 transition-colors">
-                            <DuplicateIcon />
-                          </button>
                           <button onClick={(e) => { e.stopPropagation(); openDeleteModal(project); }} title="Deletar Projeto"
                             className="p-1.5 rounded-full text-gray-400 hover:text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors">
                             <TrashIcon />
@@ -551,7 +533,7 @@ function ProjectsListPage() {
               <Transition.Child as={Fragment} enter="ease-out duration-300" enterFrom="opacity-0 scale-95" enterTo="opacity-100 scale-100" leave="ease-in duration-200" leaveFrom="opacity-100 scale-100" leaveTo="opacity-0 scale-95">
                 <Dialog.Panel className="w-full max-w-lg transform overflow-hidden rounded-2xl bg-white dark:bg-neutral-800 p-6 text-left align-middle shadow-xl transition-all border border-gray-100 dark:border-neutral-700">
                   <Dialog.Title as="h3" className="text-lg font-medium leading-6 text-gray-900 dark:text-white mb-4">
-                    {projectToEdit ? (isClone ? 'Duplicar Projeto' : 'Editar Projeto') : 'Adicionar Novo Projeto'}
+                    {projectToEdit ? 'Editar Projeto' : 'Adicionar Novo Projeto'}
                   </Dialog.Title>
 
                   <ProjectForm
@@ -559,7 +541,6 @@ function ProjectsListPage() {
                     onSaveSuccess={handleSaveSuccess}
                     onClose={closeModal}
                     isModalOpen={isModalOpen}
-                    isClone={isClone}
                   />
                 </Dialog.Panel>
               </Transition.Child>
