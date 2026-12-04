@@ -46,6 +46,9 @@ const userSchema = new mongoose.Schema({
     },
     resetPasswordToken: String,
     resetPasswordExpires: Date,
+    // Recuperação por código local: só o hash fica guardado.
+    recoveryCodeHash: String,
+    recoveryCodeExpires: Date,
     sessionVersion: {
         type: Number,
         default: 0

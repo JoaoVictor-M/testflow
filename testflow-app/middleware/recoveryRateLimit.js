@@ -13,7 +13,7 @@ const DEFAULTS = Object.freeze({
 
 const RATE_LIMIT_MESSAGE = 'Muitas tentativas. Aguarde alguns instantes e tente novamente.';
 const MAX_FALLBACK_ENTRIES = 1000;
-const SETUP_IP_MAX = 10;
+const CODE_IP_MAX = 10;
 
 const parsePositiveInt = (raw, fallback) => {
     const parsed = Number.parseInt(raw, 10);
@@ -180,13 +180,17 @@ const resetPasswordLimiter = createRateLimiter({
     }
 });
 
-const setupLimiter = createRateLimiter({
-    scope: 'setup',
+// Rotas autorizadas por código do servidor: o código não se adivinha, o limite é por origem.
+const createCodeLimiter = (scope) => createRateLimiter({
+    scope,
     windowMs: () => getRecoveryRateLimitConfig().windowMs,
     getBuckets: (req) => [
-        { dimension: 'ip', value: getClientIp(req, getRecoveryRateLimitConfig().trustProxyHops), max: SETUP_IP_MAX }
+        { dimension: 'ip', value: getClientIp(req, getRecoveryRateLimitConfig().trustProxyHops), max: CODE_IP_MAX }
     ]
 });
+
+const setupLimiter = createCodeLimiter('setup');
+const localRecoveryLimiter = createCodeLimiter('local-recovery');
 
 module.exports = {
     DEFAULTS,
@@ -197,5 +201,6 @@ module.exports = {
     forgotPasswordLimiter,
     validateResetTokenLimiter,
     resetPasswordLimiter,
-    setupLimiter
+    setupLimiter,
+    localRecoveryLimiter
 };
