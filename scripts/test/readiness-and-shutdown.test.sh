@@ -27,7 +27,7 @@ cleanup() {
   if [ "$result" -ne 0 ]; then
     compose logs --tail 40 >&2 || true
   fi
-  docker rm -f "$placeholder_name" >/dev/null 2>&1 || true
+  docker rm -f "${placeholder_name}-1" "${placeholder_name}-2" "${placeholder_name}-3" >/dev/null 2>&1 || true
   compose down -v --rmi local --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$tmp"
   exit "$result"
@@ -135,13 +135,20 @@ docker run --rm --network "${project}_default" -e NODE_EXTRA_CA_CERTS=/fixtures/
   fetch("https://nginx-service:8443/api/system/version").then((r) => assert.equal(r.status, 200));
 '
 
-# Stop backend, claim its old IP with a short-lived holder, recreate backend so it gets a new IP.
-compose stop backend-service >/dev/null
-docker run -d --name "$placeholder_name" --network "${project}_default" --ip "$old_backend_ip" \
-  "$node_image" node -e 'setInterval(() => {}, 60000)' >/dev/null
-compose up -d --no-deps --force-recreate --wait --wait-timeout 90 backend-service >/dev/null
-new_backend_cid=$(compose ps -q backend-service)
-new_backend_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$new_backend_cid")
+# Stop backend and hold an extra IP on the default network (without --ip, which Docker rejects on
+# auto-allocated subnets), then recreate backend so Docker IPAM assigns a distinct IP.
+new_backend_cid=''
+new_backend_ip="$old_backend_ip"
+attempt=0
+while [ "$new_backend_ip" = "$old_backend_ip" ] && [ "$attempt" -lt 3 ]; do
+  attempt=$((attempt + 1))
+  compose stop backend-service >/dev/null
+  docker run -d --name "${placeholder_name}-${attempt}" --network "${project}_default" \
+    "$node_image" node -e 'setInterval(() => {}, 60000)' >/dev/null
+  compose up -d --no-deps --force-recreate --wait --wait-timeout 90 backend-service >/dev/null
+  new_backend_cid=$(compose ps -q backend-service)
+  new_backend_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$new_backend_cid")
+done
 [ "$old_backend_ip" != "$new_backend_ip" ] \
   || { echo "expected backend IP change, still $old_backend_ip" >&2; exit 1; }
 
@@ -164,7 +171,7 @@ NODE
 
 nginx_cid_after=$(compose ps -q nginx-service)
 [ "$nginx_cid" = "$nginx_cid_after" ] || { echo 'nginx container should not have been recreated' >&2; exit 1; }
-docker rm -f "$placeholder_name" >/dev/null 2>&1 || true
+docker rm -f "${placeholder_name}-1" "${placeholder_name}-2" "${placeholder_name}-3" >/dev/null 2>&1 || true
 echo "ok - Nginx recovered dynamically after backend IP change ($old_backend_ip -> $new_backend_ip)"
 
 # 3. Controlled load measurement: seed synthetic data, burst concurrent reads, verify latency, RAM and Mongo connections.
