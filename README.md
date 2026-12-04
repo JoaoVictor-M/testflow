@@ -56,6 +56,14 @@ sem caminho ou barra final. Sem ambas as configurações, o padrão local é `ht
 O redirecionamento preserva o caminho e usa essa origem confiável; o proxy envia o host do upstream.
 As portas públicas continuam 80/443 (internas 8080/8443). Não há fallback HTTP automático: em instalações novas ou migradas sem certificados locais (atrás de terminação TLS externa ou uso local), defina explicitamente `NGINX_TLS_MODE=http` no `.env`.
 
+### Envio de e-mail (SMTP)
+
+O servidor é configurado pelo `admin` em **Configurações Globais** (ou por `SMTP_*` no ambiente). A conexão é sempre
+cifrada: TLS desde o início (porta 465, opção **Usar conexão segura**) ou STARTTLS obrigatório (porta 587), com o
+certificado validado. Servidor sem TLS ou com certificado não confiável não recebe mensagem nem senha. Para uma CA
+própria, salve o certificado público dela em PEM, aponte `SMTP_CA_FILE` no `.env` e recrie o backend. Ao atualizar uma
+instalação, confira o servidor com **Enviar e-mail de teste**, que envia apenas para o e-mail do próprio administrador.
+
 ### Acesso ao MongoDB e política de autenticação
 
 O MongoDB não publica porta no host e o backend valida `MONGO_URI`, `MONGO_ALLOWED_HOSTS` e `MONGO_AUTH_POLICY` antes de abrir conexão (a porta interna no Compose é fixa em `3000`, alinhada ao proxy Nginx). Quando `MONGO_AUTH_POLICY` está ausente, o padrão é **`required`** (exige credenciais em `MONGO_URI`):

@@ -20,6 +20,8 @@ REGISTRY=registry.example.test IMAGE_OWNER=testflow-fixture RELEASE_TAG=v0.0.0 \
 FRONTEND_URL=https://frontend.example.test/testflow NGINX_PUBLIC_ORIGIN= JWT_SECRET= \
   docker compose --env-file /dev/null -f "$tmp/prod/docker-compose.yml" config --format json >"$tmp/config.json"
 docker compose --env-file /dev/null --profile tools -f "$tmp/prod/docker-compose.yml" config --format json >"$tmp/config-tools.json"
+SMTP_CA_FILE=./certificados/smtp-ca.pem JWT_SECRET= \
+  docker compose --env-file /dev/null -f "$tmp/prod/docker-compose.yml" config --format json >"$tmp/config-ca.json"
 
 node_image=$(sed -n 's/^NODE_IMAGE=//p' scripts/check.sh)
 docker run --rm -i --user "$(id -u):$(id -g)" -v "$tmp:/fixture:ro" "$node_image" node - <<'NODE'
@@ -35,6 +37,15 @@ assert.equal(JSON.parse(fs.readFileSync('/fixture/prod/version.json', 'utf8')).v
 assert.ok(services['mongodb-service'].volumes.some((v) => v.source.endsWith('/prod/mongo-init.js')));
 const backup = JSON.parse(fs.readFileSync('/fixture/config-tools.json', 'utf8')).services.backup;
 assert.ok(backup.build.context.endsWith('/prod/backup'));
+// The SMTP CA is trusted only when SMTP_CA_FILE is set; the file is never created by Docker.
+const smtpCa = (backend) => [backend.environment.NODE_EXTRA_CA_CERTS, backend.volumes.find((v) => v.target === '/etc/testflow/smtp-ca.pem')];
+const [unsetEnv, unsetMount] = smtpCa(services['backend-service']);
+assert.equal(unsetEnv, '');
+assert.equal(unsetMount.source, '/dev/null');
+const [caEnv, caMount] = smtpCa(JSON.parse(fs.readFileSync('/fixture/config-ca.json', 'utf8')).services['backend-service']);
+assert.equal(caEnv, '/etc/testflow/smtp-ca.pem');
+assert.ok(caMount.source.endsWith('/prod/certificados/smtp-ca.pem') && caMount.read_only);
+assert.notEqual(caMount.bind.create_host_path, true);
 const readme = fs.readFileSync('/fixture/prod/README.md', 'utf8');
 assert.doesNotMatch(readme, /## 🛠️ Desenvolvimento/);
 console.log('production: formatted compose, mongo-init, backup/restore and README verified');
