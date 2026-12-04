@@ -181,14 +181,18 @@ const resetPasswordLimiter = createRateLimiter({
     }
 });
 
-const setupLimiter = createRateLimiter({
-    scope: 'setup',
+// Rotas autorizadas por código do servidor: o código não se adivinha, o limite é por origem.
+const createCodeLimiter = (scope) => createRateLimiter({
+    scope,
     windowMs: () => getRecoveryRateLimitConfig().windowMs,
     getBuckets: (req) => {
         const config = getRecoveryRateLimitConfig();
         return [{ dimension: 'ip', value: getClientIp(req, config.trustProxyHops), max: config.setupIpMax }];
     }
 });
+
+const setupLimiter = createCodeLimiter('setup');
+const localRecoveryLimiter = createCodeLimiter('local-recovery');
 
 module.exports = {
     DEFAULTS,
@@ -199,5 +203,6 @@ module.exports = {
     forgotPasswordLimiter,
     validateResetTokenLimiter,
     resetPasswordLimiter,
-    setupLimiter
+    setupLimiter,
+    localRecoveryLimiter
 };

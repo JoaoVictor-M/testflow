@@ -92,6 +92,25 @@ Depois disso a configuração não reabre, mesmo que não reste nenhum Administr
 recusar a emissão. Instalações que já têm usuários não mudam: continuam com as contas atuais, e a
 variável `TESTFLOW_ADMIN_PASSWORD_HASH`, se ainda estiver no `.env`, pode ser removida.
 
+### Recuperar a senha de um Administrador sem e-mail
+
+Quando não há SMTP, ou o e-mail do cadastro está errado, quem administra o servidor gera um código
+para **uma conta de Administrador**, informando o usuário dela (Linux ou Windows):
+
+```bash
+docker compose exec backend-service node recovery-code.js joao.mello
+```
+
+Entregue o código ao titular por um canal em que a organização confie, depois de confirmar quem está
+pedindo. Em **Esqueceu a senha?**, ele escolhe **Sem acesso ao e-mail? Use um código local**, informa
+usuário, código e a senha nova, e entra pela tela de login normal. Depois, corrija o e-mail em
+**Gerenciamento > Usuários**.
+
+O código vale por 15 minutos, serve uma única vez e só para a conta indicada; gerar outro substitui o
+anterior. Usá-lo encerra as sessões abertas da conta. A Auditoria registra a emissão e o uso, sem o
+código. Ter o perfil de Administrador no TestFlow não permite gerar códigos: é preciso acesso ao
+servidor. Este comando não é o de primeira configuração e não cria contas.
+
 ### Chave JWT, migração e rotação
 
 O backend exige `JWT_SECRET` no `.env` (ou no ambiente do container) com pelo menos 32 bytes. Sem uma chave válida, o serviço não inicia e registra o erro de configuração sem expor valores. Gere uma chave forte antes de subir:

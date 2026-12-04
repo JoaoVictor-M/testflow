@@ -61,6 +61,7 @@ const {
 } = require('./services/adminRole');
 const { saveWithUsername, usernameFor } = require('./services/username');
 const { createFirstAdmin, isSetupCompleted } = require('./services/setup');
+const { redeemRecoveryCode } = require('./services/localRecovery');
 const { isAcceptablePassword } = require('./utils/passwordUtils');
 const { isDraining, isReady, setDraining } = require('./services/healthService');
 const { connectWithRetry, createGracefulShutdown } = require('./services/lifecycle');
@@ -72,6 +73,8 @@ const cleanAuditData = (doc) => {
     delete clone.__v;
     delete clone.resetPasswordToken;
     delete clone.resetPasswordExpires;
+    delete clone.recoveryCodeHash;
+    delete clone.recoveryCodeExpires;
     delete clone.sessionVersion;
     delete clone.evidences; // Optional, can save DB space
     return clone;
@@ -287,7 +290,8 @@ const {
     forgotPasswordLimiter,
     validateResetTokenLimiter,
     resetPasswordLimiter,
-    setupLimiter
+    setupLimiter,
+    localRecoveryLimiter
 } = require('./middleware/recoveryRateLimit');
 
 app.get('/api/setup/status', async (req, res) => {
@@ -424,6 +428,7 @@ app.post('/api/auth/reset-password', resetPasswordLimiter, acceptBody({ token: '
                     resetPasswordToken: null,
                     resetPasswordExpires: null
                 },
+                $unset: { recoveryCodeHash: '', recoveryCodeExpires: '' },
                 $inc: {
                     sessionVersion: 1
                 }
@@ -441,6 +446,26 @@ app.post('/api/auth/reset-password', resetPasswordLimiter, acceptBody({ token: '
     }
 });
 
+
+const LOCAL_RECOVERY_FIELDS = { username: 'text', code: 'text', newPassword: 'text' };
+// Uma só resposta para conta, código ou prazo: não revela quais usuários existem.
+const LOCAL_RECOVERY_REFUSAL = 'Usuário ou código inválido, ou código vencido. Peça um novo ao responsável pelo servidor.';
+
+// Pública por natureza: quem autoriza é o código emitido no servidor. Não abre sessão.
+app.post('/api/auth/local-recovery', localRecoveryLimiter, acceptBody(LOCAL_RECOVERY_FIELDS, Object.keys(LOCAL_RECOVERY_FIELDS)), async (req, res) => {
+    try {
+        if (!isAcceptablePassword(req.body.newPassword)) {
+            return res.status(400).json({ message: 'A senha não atende aos requisitos de segurança.' });
+        }
+        if (!await redeemRecoveryCode(req.body)) {
+            return res.status(403).json({ message: LOCAL_RECOVERY_REFUSAL });
+        }
+        res.status(200).json({ message: 'Senha alterada com sucesso.' });
+    } catch (error) {
+        logger.error('Falha na recuperação por código local', { err: error });
+        res.status(500).json({ message: 'Não foi possível redefinir a senha. Tente novamente.' });
+    }
+});
 
 app.post('/api/auth/register', authMiddleware, roleMiddleware(['admin']), acceptBody(ACCOUNT_FIELDS), async (req, res) => {
     try {
@@ -555,6 +580,12 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), requireIds,
             user.resetPasswordExpires = null;
         }
         if (roleChanged || passwordChanged) {
+            // Marcados mesmo quando a leitura não os trouxe: o $unset vai na mesma gravação da senha ou
+            // do perfil e alcança um código emitido nesse intervalo.
+            for (const field of ['recoveryCodeHash', 'recoveryCodeExpires']) {
+                user.set(field, undefined);
+                user.markModified(field);
+            }
             user.sessionVersion = (user.sessionVersion ?? 0) + 1;
         }
 
