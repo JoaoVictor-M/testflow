@@ -145,7 +145,7 @@ describe('catálogo de plataformas: persistência em MongoDB e migração', () =
     test('migra arquivo legado para MongoDB e mantém catálogo após remoção do arquivo', async () => {
         const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'testflow-migrate-'));
         const legacyFile = path.join(tempDir, 'allowlist.json');
-        fs.writeFileSync(legacyFile, JSON.stringify({
+        fs.writeFileSync(legacyFile, JSON.stringify({ // eslint-disable-line security/detect-non-literal-fs-filename
             Redmine: 'https://redmine.example.test/issues',
             Mantis: 'https://mantis.example.test/view.php?id=',
         }), 'utf8');
@@ -176,7 +176,7 @@ describe('catálogo de plataformas: persistência em MongoDB e migração', () =
     test('salvar catálogo vazio em MongoDB não reimporta arquivo legado e bloqueia links', async () => {
         const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'testflow-empty-'));
         const legacyFile = path.join(tempDir, 'allowlist.json');
-        fs.writeFileSync(legacyFile, JSON.stringify({ Redmine: 'https://redmine.example.test/issues/' }), 'utf8');
+        fs.writeFileSync(legacyFile, JSON.stringify({ Redmine: 'https://redmine.example.test/issues/' }), 'utf8'); // eslint-disable-line security/detect-non-literal-fs-filename
 
         try {
             await savePlatformCatalog({});
