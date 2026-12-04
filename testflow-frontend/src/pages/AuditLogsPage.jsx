@@ -153,7 +153,9 @@ function AuditLogsPage() {
             'Demanda': 'Demandas',
             'Scenario': 'Cenários',
             'User': 'Usuários',
-            'SystemConfig': 'Configurações de Email'
+            'SystemConfig': 'Configurações de Email',
+            'Evidence': 'Evidências',
+            'Allowlist': 'URLs permitidas'
         };
         return map[entity] || entity;
     };
@@ -299,6 +301,8 @@ function AuditLogsPage() {
                                                 <option value="Scenario">Cenários</option>
                                                 <option value="User">Usuários</option>
                                                 <option value="SystemConfig">Configurações de Email</option>
+                                                <option value="Evidence">Evidências</option>
+                                                <option value="Allowlist">URLs permitidas</option>
                                             </select>
                                         </div>
                                         <div>
@@ -398,38 +402,42 @@ function AuditLogsPage() {
                                     <td colSpan="5" className="px-6 py-8 text-center text-gray-500 dark:text-gray-400">Nenhum registro encontrado.</td>
                                 </tr>
                             ) : (
-                                logs.map((log) => (
-                                    <tr key={log._id} className="hover:bg-gray-50 dark:hover:bg-neutral-800/50 transition-colors">
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-600 dark:text-gray-300 font-medium">
-                                            {formatDate(log.createdAt)}
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <div className="flex items-center">
-                                                <div className="flex-shrink-0 h-8 w-8 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold text-sm uppercase">
-                                                    {log.user?.name ? log.user.name.charAt(0) : '?'}
+                                logs.map((log) => {
+                                    // O retrato do evento vale mais que a conta atual; sem os dois, não há autor.
+                                    const actor = log.actor || log.user;
+                                    return (
+                                        <tr key={log._id} className="hover:bg-gray-50 dark:hover:bg-neutral-800/50 transition-colors">
+                                            <td className="px-6 py-4 whitespace-nowrap text-gray-600 dark:text-gray-300 font-medium">
+                                                {formatDate(log.createdAt)}
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <div className="flex items-center">
+                                                    <div className="flex-shrink-0 h-8 w-8 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold text-sm uppercase">
+                                                        {actor?.name ? actor.name.charAt(0) : '?'}
+                                                    </div>
+                                                    <div className="ml-3">
+                                                        <p className="text-gray-900 dark:text-neutral-200 font-medium">{actor?.name || 'Autor não identificado'}</p>
+                                                        {actor?.username && <p className="text-gray-500 dark:text-gray-400 text-xs">@{actor.username}</p>}
+                                                    </div>
                                                 </div>
-                                                <div className="ml-3">
-                                                    <p className="text-gray-900 dark:text-neutral-200 font-medium">{log.user?.name || 'Sistema'}</p>
-                                                    <p className="text-gray-500 dark:text-gray-400 text-xs">@{log.user?.username || 'admin'}</p>
-                                                </div>
-                                            </div>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            {getActionBadge(log.action)}
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-700 dark:text-gray-300">
-                                            <span className="font-semibold">{getEntityName(log.entity)}</span>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-gray-700 dark:text-gray-300">
-                                            <button
-                                                onClick={() => setSelectedDetails(log)}
-                                                className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 text-sm font-medium"
-                                            >
-                                                Ver Detalhes
-                                            </button>
-                                        </td>
-                                    </tr>
-                                ))
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                {getActionBadge(log.action)}
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-gray-700 dark:text-gray-300">
+                                                <span className="font-semibold">{getEntityName(log.entity)}</span>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-gray-700 dark:text-gray-300">
+                                                <button
+                                                    onClick={() => setSelectedDetails(log)}
+                                                    className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 text-sm font-medium"
+                                                >
+                                                    Ver Detalhes
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    );
+                                })
                             )}
                         </tbody>
                     </table>
@@ -478,7 +486,9 @@ function AuditLogsPage() {
                                         <div className="mt-4 bg-gray-50 dark:bg-neutral-900 p-4 rounded-lg border border-gray-200 dark:border-neutral-700">
                                             <p className="text-sm text-gray-600 dark:text-gray-300 mb-2"><strong>ID do Registro:</strong> {selectedDetails._id}</p>
                                             <p className="text-sm text-gray-600 dark:text-gray-300 mb-2"><strong>Local da Alteração:</strong> {getEntityName(selectedDetails.entity)} (Ref: {selectedDetails.entity})</p>
-                                            <p className="text-sm text-gray-600 dark:text-gray-300 mb-2"><strong>ID da Entidade:</strong> {selectedDetails.entityId}</p>
+                                            {selectedDetails.entityId && (
+                                                <p className="text-sm text-gray-600 dark:text-gray-300 mb-2"><strong>ID da Entidade:</strong> {selectedDetails.entityId}</p>
+                                            )}
                                             <p className="text-sm text-gray-600 dark:text-gray-300 mb-4"><strong>Data da Ação:</strong> {formatDate(selectedDetails.createdAt)}</p>
 
                                             <h4 className="font-semibold text-gray-800 dark:text-gray-200 mb-2 text-sm uppercase tracking-wide">Registro da Ação:</h4>

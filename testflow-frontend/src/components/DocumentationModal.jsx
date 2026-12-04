@@ -347,7 +347,7 @@ const DOC_CONTENT = {
                         <li>
                             <strong className="text-gray-800 dark:text-white block">Monitoramento Contínuo</strong>
                             <span className="text-gray-600 dark:text-gray-400 text-sm text-justify block mt-1">
-                                O sistema registra as operações de <i>Criação</i>, <i>Edição</i> e <i>Exclusão</i> de projetos, demandas, cenários e usuários. Cenários duplicados aparecem como criação.
+                                O sistema registra as operações de <i>Criação</i>, <i>Edição</i> e <i>Exclusão</i> de projetos, demandas, cenários e usuários. Também registra o envio e a exclusão de evidências e as mudanças nas URLs permitidas. Cenários duplicados aparecem como criação. O autor aparece com o nome que tinha no momento da ação.
                             </span>
                         </li>
                         <li>

@@ -8,6 +8,7 @@ const { call, tokenFor } = require('./support/api');
 const { connectTo, dropAndDisconnect } = require('./support/database');
 const User = require('../models/User');
 const SetupState = require('../models/SetupState');
+const AuditLog = require('../models/AuditLog');
 const { issueSetupCode } = require('../services/setup');
 
 const DATABASE = 'testflow-test-setup';
@@ -81,6 +82,14 @@ describe('primeira configuração administrativa', () => {
         assert.equal(login.status, 200);
         const counter = await mongoose.connection.collection('admincounters').findOne({ _id: 'admins' });
         assert.equal(counter.count, 1);
+    });
+
+    test('a criação do primeiro administrador fica na auditoria com ele mesmo como autor', async () => {
+        assert.equal((await submit(form(await issueSetupCode()))).status, 201);
+        const [admin] = await User.find().lean();
+        const [event] = await AuditLog.find({ action: 'CREATE', entity: 'User' }).lean();
+        assert.equal(String(event.user), String(admin._id));
+        assert.deepEqual(event.actor, { name: admin.name, username: admin.username });
     });
 
     test('código de tamanho diferente é recusado sem erro, enviado ou guardado', async () => {
