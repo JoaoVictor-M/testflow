@@ -277,7 +277,7 @@ const DOC_CONTENT = {
                         Configuração de E-mail (SMTP)
                     </h3>
                     <p className="text-sm text-gray-600 dark:text-gray-400 text-justify">
-                        O TestFlow utiliza um servidor SMTP para enviar convites de novos usuários e emails de recuperação de senha. Sem essa configuração, essas funcionalidades ficarão inativas.
+                        O TestFlow utiliza um servidor SMTP para enviar convites de novos usuários e emails de recuperação de senha. Sem essa configuração, essas funcionalidades ficarão inativas. A conexão exige TLS ou STARTTLS com certificado válido. Depois de salvar, use <strong>Enviar e-mail de teste</strong>: salvar não confirma o envio.
                     </p>
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-4">

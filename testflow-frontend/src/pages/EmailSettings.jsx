@@ -9,6 +9,8 @@ function EmailSettings() {
     const [loadError, setLoadError] = useState(null);
     const [reloadCount, setReloadCount] = useState(0);
     const [saving, setSaving] = useState(false);
+    const [testing, setTesting] = useState(false);
+    const [testResult, setTestResult] = useState(null);
 
     const [showPassword, setShowPassword] = useState(false);
 
@@ -78,16 +80,32 @@ function EmailSettings() {
     const handleSubmit = async (e) => {
         e.preventDefault();
         setSaving(true);
+        setTestResult(null);
         try {
             await api.put('/config/email', formData, {
                 headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
             });
-            toast.success('Configurações salvas com sucesso!');
+            toast.success('Configurações salvas. O envio ainda não foi testado.');
         } catch (error) {
             console.error('Erro ao salvar configurações:', error);
             toast.error(error.response?.data?.message || 'Erro ao salvar configurações.');
         } finally {
             setSaving(false);
+        }
+    };
+
+    const handleTest = async () => {
+        setTesting(true);
+        setTestResult(null);
+        try {
+            const { data } = await api.post('/config/email/test', {}, {
+                headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+            });
+            setTestResult({ accepted: true, message: data.message });
+        } catch (error) {
+            setTestResult({ accepted: false, message: error.response?.data?.message || 'Erro ao testar o envio de e-mail.' });
+        } finally {
+            setTesting(false);
         }
     };
 
@@ -299,8 +317,34 @@ function EmailSettings() {
                             Usar conexão segura (SSL/TLS)
                         </label>
                     </div>
+                    <p className="!mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        Marque para TLS desde o início (porta 465). Desmarcado, o STARTTLS é obrigatório (porta 587).
+                    </p>
 
-                    <div className="flex justify-end pt-4 border-t border-gray-100 dark:border-neutral-800">
+                    {testResult && (
+                        <p
+                            role={testResult.accepted ? 'status' : 'alert'}
+                            className={`rounded-lg border px-4 py-3 text-sm ${testResult.accepted
+                                ? 'border-green-300 bg-green-50 text-green-800 dark:border-green-800 dark:bg-green-900/20 dark:text-green-300'
+                                : 'border-red-300 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300'}`}
+                        >
+                            {testResult.message}
+                        </p>
+                    )}
+
+                    <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 pt-4 border-t border-gray-100 dark:border-neutral-800">
+                        <span id="email-test-hint" className="text-xs text-gray-500 dark:text-gray-400 sm:mr-auto">
+                            O teste usa a configuração salva e envia para o seu e-mail.
+                        </span>
+                        <button
+                            type="button"
+                            onClick={handleTest}
+                            disabled={saving || testing}
+                            aria-describedby="email-test-hint"
+                            className="px-4 py-2 text-sm rounded-md border border-gray-300 dark:border-neutral-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-neutral-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-70 disabled:cursor-not-allowed"
+                        >
+                            {testing ? 'Enviando teste...' : 'Enviar e-mail de teste'}
+                        </button>
                         <button
                             type="submit"
                             disabled={saving}
