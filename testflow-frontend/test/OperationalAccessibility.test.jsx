@@ -106,7 +106,7 @@ describe('controles operacionais de teclado', () => {
         await user.keyboard(' ');
         expect(toggle).toHaveAttribute('aria-expanded', 'false');
         await user.tab();
-        expect(screen.getByRole('link', { name: 'Ver bug no Mantis' })).toHaveFocus();
+        expect(screen.getByRole('link', { name: 'Ver link do erro' })).toHaveFocus();
         await user.keyboard('{Enter}');
         expect(toggle).toHaveAttribute('aria-expanded', 'false');
     });

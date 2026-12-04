@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import api from '../api';
 import toast from 'react-hot-toast/headless';
 import Select from 'react-select';
+import { composePlatformUrl, matchPlatformUrl } from '../utils/platformLinks';
 
 // --- ESTILOS ---
 const customSelectStyles = {
@@ -91,58 +92,85 @@ function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModal
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [allowlist, setAllowlist] = useState({});
+  const [allowlistStatus, setAllowlistStatus] = useState('idle');
   const [linkPlataforma, setLinkPlataforma] = useState('');
   const [ticketId, setTicketId] = useState('');
+  const [preservedLink, setPreservedLink] = useState('');
+  const [linkTouched, setLinkTouched] = useState(false);
+  const [linkError, setLinkError] = useState(null);
 
   const isEditing = Boolean(demandaToEdit);
+  const editRecordId = demandaToEdit?._id ?? null;
+  const sessionKey = isModalOpen ? (editRecordId ?? 'new') : 'closed';
+  const demandaRef = useRef(demandaToEdit);
+  demandaRef.current = demandaToEdit;
 
   useEffect(() => {
-    if (isModalOpen) {
-      api.get('/config/allowlist')
-        .then(res => setAllowlist(res.data))
-        .catch(err => console.error("Erro ao puxar allowlist", err));
-    }
+    if (!isModalOpen) return;
+    let active = true;
+    setAllowlistStatus('loading');
+    api.get('/config/allowlist')
+      .then((res) => {
+        if (!active) return;
+        const catalog = res?.data && typeof res.data === 'object' ? res.data : {};
+        setAllowlist(catalog);
+        setAllowlistStatus('loaded');
+      })
+      .catch(() => {
+        if (!active) return;
+        setAllowlist({});
+        setAllowlistStatus('error');
+      });
+    return () => { active = false; };
   }, [isModalOpen]);
 
-  // Fields that come from the demand itself. The platform list arriving later must not reset them.
+  // Reinicializa o rascunho apenas quando o modal abre/fecha ou troca o registro em edição.
   useEffect(() => {
-    if (isEditing) {
-      setDemandaId(demandaToEdit.demandaId);
-      setNome(demandaToEdit.nome);
-      setTempoEstimado(demandaToEdit.tempoEstimado || 0);
-      setStatus(demandaToEdit.status);
+    const current = demandaRef.current;
+    setLinkTouched(false);
+    setLinkError(null);
+    if (isModalOpen && current) {
+      setDemandaId(current.demandaId || '');
+      setNome(current.nome || '');
+      setTempoEstimado(current.tempoEstimado || 0);
+      setStatus(current.status || 'Pendente');
 
-      const safeResponsaveis = Array.isArray(demandaToEdit.responsaveis) ? demandaToEdit.responsaveis : [];
+      const safeResponsaveis = Array.isArray(current.responsaveis) ? current.responsaveis : [];
       setResponsaveis(safeResponsaveis.map(r => ({
         value: r.name,
         label: r.name
       })));
+
+      const initialLink = current.linkDemanda || '';
+      setLinkPlataforma('');
+      setTicketId('');
+      setPreservedLink(initialLink);
     } else {
       setDemandaId('');
       setNome('');
       setTempoEstimado(0);
       setLinkPlataforma('');
       setTicketId('');
+      setPreservedLink('');
       setStatus('Pendente');
       setResponsaveis([]);
     }
-  }, [demandaToEdit, isEditing]);
+  }, [sessionKey, isModalOpen]);
 
-  // The platform and ticket of the link depend on the allowlist, which loads after the form opens.
+  // Reconcilia o link existente quando o catálogo chega, sem sobrescrever rascunho nem apagar link legado.
   useEffect(() => {
-    if (!isEditing) return;
-    if (demandaToEdit.linkDemanda && Object.keys(allowlist).length > 0) {
-      const match = Object.entries(allowlist).find(([, baseUrl]) => demandaToEdit.linkDemanda.startsWith(baseUrl));
-      setLinkPlataforma(match ? match[0] : '');
-      setTicketId(match ? demandaToEdit.linkDemanda.substring(match[1].length) : '');
-    } else if (!demandaToEdit.linkDemanda) {
-      setLinkPlataforma('');
-      setTicketId('');
+    if (!isModalOpen || allowlistStatus !== 'loaded' || linkTouched || !preservedLink) return;
+    const match = matchPlatformUrl(preservedLink, allowlist);
+    if (match) {
+      setLinkPlataforma(match.platform);
+      setTicketId(match.complement);
+      setPreservedLink('');
     }
-  }, [demandaToEdit, isEditing, allowlist]);
+  }, [isModalOpen, allowlistStatus, allowlist, linkTouched, preservedLink]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setLinkError(null);
     setIsSubmitting(true);
 
     const responsavelNames = responsaveis.map(r => r.value);
@@ -164,7 +192,19 @@ function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModal
       }
     }
 
-    const finalLinkDemanda = (linkPlataforma && ticketId) ? allowlist[linkPlataforma] + ticketId : '';
+    let finalLinkDemanda = '';
+    if (linkPlataforma) {
+      const composed = composePlatformUrl(allowlist[linkPlataforma], ticketId);
+      if (!composed.ok) {
+        setLinkError(composed.message);
+        toast.error(composed.message);
+        setIsSubmitting(false);
+        return;
+      }
+      finalLinkDemanda = composed.url;
+    } else if (preservedLink) {
+      finalLinkDemanda = preservedLink;
+    }
 
     const demandaData = {
       demandaId,
@@ -189,8 +229,7 @@ function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModal
       }
       onClose();
     } catch (error) {
-      console.error('Erro ao salvar demanda:', error);
-      toast.error('Erro ao salvar demanda.');
+      toast.error(error.response?.data?.message || 'Erro ao salvar demanda.');
     } finally {
       setIsSubmitting(false);
     }
@@ -271,12 +310,47 @@ function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModal
 
         {/* Link da Demanda (Opcional) */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Plataforma e Ticket (Opcional)</label>
+          <label htmlFor="dem-link-plataforma" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Plataforma e Ticket (Opcional)</label>
+          {preservedLink && !linkPlataforma && (
+            <div className="mb-2 rounded-md border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-800 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-medium">
+                  {allowlistStatus === 'loaded'
+                    ? 'Link legado preservado (plataforma fora do catálogo atual):'
+                    : 'Link atual preservado:'}
+                </p>
+                <p className="truncate" title={preservedLink}>{preservedLink}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkTouched(true);
+                  setPreservedLink('');
+                  setLinkPlataforma('');
+                  setTicketId('');
+                  setLinkError(null);
+                }}
+                className="shrink-0 px-2 py-1 rounded bg-amber-200/80 dark:bg-amber-800/60 hover:bg-amber-300 dark:hover:bg-amber-700 text-amber-900 dark:text-amber-100 font-medium"
+              >
+                Remover link
+              </button>
+            </div>
+          )}
           <div className="flex gap-2">
             <select
+              id="dem-link-plataforma"
+              aria-label="Plataforma do link"
               className="mt-1 block w-1/3 input-style"
               value={linkPlataforma}
-              onChange={(e) => setLinkPlataforma(e.target.value)}
+              onChange={(e) => {
+                const nextPlatform = e.target.value;
+                setLinkTouched(true);
+                setLinkError(null);
+                setLinkPlataforma(nextPlatform);
+                if (!nextPlatform) {
+                  setTicketId('');
+                }
+              }}
             >
               <option value="">Selecione...</option>
               {Object.keys(allowlist).map((key) => (
@@ -284,14 +358,30 @@ function DemandaForm({ projectId, demandaToEdit, onSaveSuccess, onClose, isModal
               ))}
             </select>
             <input
+              id="dem-link-ticket"
               type="text"
+              aria-label="ID ou complemento do ticket"
               className="mt-1 block w-2/3 input-style"
               placeholder="ID do Ticket"
               value={ticketId}
-              onChange={(e) => setTicketId(e.target.value)}
+              onChange={(e) => {
+                setLinkTouched(true);
+                setLinkError(null);
+                setTicketId(e.target.value);
+              }}
               disabled={!linkPlataforma}
             />
           </div>
+          {allowlistStatus === 'error' && (
+            <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+              Catálogo de plataformas indisponível no momento.
+            </p>
+          )}
+          {linkError && (
+            <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+              {linkError}
+            </p>
+          )}
         </div>
 
         {/* Botões */}

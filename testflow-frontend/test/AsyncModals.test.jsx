@@ -81,8 +81,18 @@ describe('ConfirmationModal: operação assíncrona', () => {
     });
 });
 
-describe('MantisModal: envio assíncrono preserva formulário em erro', () => {
-    test('aguarda sucesso antes de limpar o link e fechar', async () => {
+describe('MantisModal: catálogo de plataformas e envio assíncrono preserva formulário em erro', () => {
+    beforeEach(() => {
+        mockGet.mockReset();
+        mockGet.mockResolvedValue({
+            data: {
+                Mantis: 'https://mantis.exemplo.local/view.php?id=',
+                Redmine: 'https://redmine.exemplo.local/issues/',
+            },
+        });
+    });
+
+    test('compõe URL autorizada por plataforma/complemento e aguarda sucesso antes de limpar e fechar', async () => {
         const user = userEvent.setup();
         let resolveSubmit;
         const onSubmit = vi.fn(() => new Promise((resolve) => {
@@ -92,13 +102,17 @@ describe('MantisModal: envio assíncrono preserva formulário em erro', () => {
 
         render(<MantisModal isOpen onClose={onClose} onSubmit={onSubmit} />);
 
-        const input = screen.getByLabelText('Link do Mantis');
-        await user.type(input, 'https://mantis.exemplo.local/view.php?id=42');
+        const select = await screen.findByLabelText('Plataforma');
+        await waitFor(() => expect(select).toBeEnabled());
+        await user.selectOptions(select, 'Mantis');
+        const input = screen.getByLabelText(/Link do erro/i);
+        await user.type(input, '42');
         await user.click(screen.getByRole('button', { name: 'Salvar Erro' }));
 
         expect(onSubmit).toHaveBeenCalledWith('https://mantis.exemplo.local/view.php?id=42');
         expect(onClose).not.toHaveBeenCalled();
-        expect(input).toHaveValue('https://mantis.exemplo.local/view.php?id=42');
+        expect(select).toHaveValue('Mantis');
+        expect(input).toHaveValue('42');
         expect(screen.getByRole('button', { name: /Salvando/i })).toBeDisabled();
 
         await act(async () => {
@@ -106,23 +120,55 @@ describe('MantisModal: envio assíncrono preserva formulário em erro', () => {
         });
 
         await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+        expect(select).toHaveValue('');
         expect(input).toHaveValue('');
     });
 
-    test('mantém o modal aberto, preserva o link digitado e mostra erro quando salvar falha', async () => {
+    test('mantém o modal aberto, preserva plataforma e complemento e mostra erro quando salvar falha', async () => {
         const user = userEvent.setup();
         const onSubmit = vi.fn().mockRejectedValue(new Error('URL fora da lista permitida.'));
         const onClose = vi.fn();
 
         render(<MantisModal isOpen onClose={onClose} onSubmit={onSubmit} />);
 
-        const input = screen.getByLabelText('Link do Mantis');
-        await user.type(input, 'https://mantis.exemplo.local/view.php?id=99');
+        const select = await screen.findByLabelText('Plataforma');
+        await waitFor(() => expect(select).toBeEnabled());
+        await user.selectOptions(select, 'Mantis');
+        const input = screen.getByLabelText(/Link do erro/i);
+        await user.type(input, '99');
         await user.click(screen.getByRole('button', { name: 'Salvar Erro' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent('URL fora da lista permitida.');
         expect(onClose).not.toHaveBeenCalled();
-        expect(input).toHaveValue('https://mantis.exemplo.local/view.php?id=99');
+        expect(select).toHaveValue('Mantis');
+        expect(input).toHaveValue('99');
+    });
+
+    test('bloqueia envio quando catálogo está vazio, indisponível ou complemento tenta traversal/URL arbitrária', async () => {
+        const user = userEvent.setup();
+        const onSubmit = vi.fn();
+
+        mockGet.mockResolvedValueOnce({ data: {} });
+        const { unmount } = render(<MantisModal isOpen onClose={vi.fn()} onSubmit={onSubmit} />);
+        expect(await screen.findByRole('alert')).toHaveTextContent(/Nenhuma plataforma autorizada/i);
+        expect(screen.getByRole('button', { name: 'Salvar Erro' })).toBeDisabled();
+        unmount();
+
+        mockGet.mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce({ data: { Redmine: 'https://redmine.exemplo.local/issues/' } });
+        render(<MantisModal isOpen onClose={vi.fn()} onSubmit={onSubmit} />);
+        expect(await screen.findByRole('alert')).toHaveTextContent(/Não foi possível carregar/i);
+        await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+
+        const select = await screen.findByLabelText('Plataforma');
+        await waitFor(() => expect(select).toBeEnabled());
+        await user.selectOptions(select, 'Redmine');
+        const input = screen.getByLabelText(/Link do erro/i);
+        await user.type(input, '../admin');
+        await user.click(screen.getByRole('button', { name: 'Salvar Erro' }));
+
+        expect(onSubmit).not.toHaveBeenCalled();
+        expect(await screen.findByRole('alert')).toHaveTextContent(/não é permitido/i);
     });
 });
 
@@ -151,13 +197,18 @@ describe('ScenariosListPage: integração real dos modais em falha de API', () =
         mockGet.mockReset();
         mockPatch.mockReset();
         mockDelete.mockReset();
-        mockGet.mockResolvedValue({ data: [sampleScenario] });
+        mockGet.mockImplementation((url) => {
+            if (url === '/config/allowlist') {
+                return Promise.resolve({ data: { Mantis: 'https://mantis.exemplo.local/view.php?id=' } });
+            }
+            return Promise.resolve({ data: [sampleScenario] });
+        });
     });
 
-    test('erro ao salvar link do Mantis mantém o modal aberto e preserva o texto digitado', async () => {
+    test('erro ao salvar link do erro mantém o modal aberto e preserva plataforma e complemento', async () => {
         const user = userEvent.setup();
         mockPatch
-            .mockRejectedValueOnce({ response: { data: { message: 'Falha ao salvar Mantis.' } } })
+            .mockRejectedValueOnce({ response: { data: { message: 'Falha ao salvar erro.' } } })
             .mockResolvedValueOnce({
                 data: { ...sampleScenario, status: 'Com Erro', mantisLink: 'https://mantis.exemplo.local/view.php?id=77' },
             });
@@ -166,15 +217,23 @@ describe('ScenariosListPage: integração real dos modais em falha de API', () =
         await user.click(await screen.findByText('Validar envio de evidência'));
         await user.click(screen.getByRole('button', { name: /Erro/i }));
 
-        const input = screen.getByLabelText('Link do Mantis');
-        await user.type(input, 'https://mantis.exemplo.local/view.php?id=77');
+        const select = await screen.findByLabelText('Plataforma');
+        await waitFor(() => expect(select).toBeEnabled());
+        await user.selectOptions(select, 'Mantis');
+        const input = screen.getByLabelText(/Link do erro/i);
+        await user.type(input, '77');
         await user.click(screen.getByRole('button', { name: 'Salvar Erro' }));
 
-        expect(await screen.findByRole('alert')).toHaveTextContent('Falha ao salvar Mantis.');
-        expect(input).toHaveValue('https://mantis.exemplo.local/view.php?id=77');
+        expect(await screen.findByRole('alert')).toHaveTextContent('Falha ao salvar erro.');
+        expect(select).toHaveValue('Mantis');
+        expect(input).toHaveValue('77');
 
         await user.click(screen.getByRole('button', { name: 'Salvar Erro' }));
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(mockPatch).toHaveBeenLastCalledWith('/scenarios/cen-1/status', {
+            status: 'Com Erro',
+            mantisLink: 'https://mantis.exemplo.local/view.php?id=77',
+        });
     });
 
     test('erro ao deletar cenário mantém a confirmação aberta e preserva o cenário na lista', async () => {

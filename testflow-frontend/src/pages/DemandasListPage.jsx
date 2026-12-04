@@ -5,6 +5,7 @@ import { Link, useParams, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast/headless';
 import { Dialog, Transition, Popover } from '@headlessui/react';
 import DemandaForm from '../components/DemandaForm';
+import { isSafeHttpUrl } from '../utils/platformLinks';
 import ConfirmationModal from '../components/ConfirmationModal';
 import EvidenceModal from '../components/EvidenceModal';
 import { clampPage, isRequestCanceled, loadViewContext, saveViewContext } from '../utils/asyncList';
@@ -498,7 +499,7 @@ function DemandasListContent({ projectId }) {
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex justify-end gap-2">
-                        {demanda.linkDemanda && (
+                        {isSafeHttpUrl(demanda.linkDemanda) && (
                           <a href={demanda.linkDemanda} target="_blank" rel="noopener noreferrer" title="Abrir link da demanda"
                             className="p-1.5 rounded-full text-gray-400 hover:text-blue-600 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-colors"
                             onClick={(e) => e.stopPropagation()}
