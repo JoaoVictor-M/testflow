@@ -146,18 +146,65 @@ docker compose up -d --wait
 docker compose exec -T backend-service node images-smoke.cjs
 echo 'ok - production Compose automatically migrates legacy storage'
 
-# The very same proxy image must start without certificates and serve HTTP.
+# Default TLS mode ("https") must refuse to start without certificates (no silent HTTP downgrade).
 mkdir "$tmp/no-certificates"
+if docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" \
+  -v "$tmp/no-certificates:/etc/nginx/ssl:ro" \
+  "${COMPOSE_PROJECT_NAME}-nginx-service" >"$tmp/https-missing-error" 2>&1; then
+  echo 'nginx started in default HTTPS mode without certificates' >&2
+  exit 1
+fi
+grep -q 'NGINX_TLS_MODE=http' "$tmp/https-missing-error"
+echo 'ok - default HTTPS mode refuses startup without certificates'
+
+# Invalid TLS mode must fail fast.
+if docker run --rm -e 'NGINX_TLS_MODE=invalid' \
+  -v "$tmp/no-certificates:/etc/nginx/ssl:ro" \
+  "${COMPOSE_PROJECT_NAME}-nginx-service" >"$tmp/tls-mode-error" 2>&1; then
+  echo 'invalid NGINX_TLS_MODE was accepted' >&2
+  exit 1
+fi
+grep -q 'NGINX_TLS_MODE must be' "$tmp/tls-mode-error"
+
+# Mismatched TLS certificate and private key must fail startup validation.
+docker run --rm -v "$tmp/certificates:/certificates" "$node_image" sh -ec '
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+    -keyout /certificates/other.key -out /certificates/other.crt \
+    -subj /CN=other.test 2>/dev/null
+  chown 0:101 /certificates/other.key
+  chmod 640 /certificates/other.key
+'
+if docker run --rm \
+  -v "$tmp/certificates/testflow.crt:/etc/nginx/ssl/testflow.crt:ro" \
+  -v "$tmp/certificates/other.key:/etc/nginx/ssl/testflow.key:ro" \
+  "${COMPOSE_PROJECT_NAME}-nginx-service" >"$tmp/tls-mismatch-error" 2>&1; then
+  echo 'mismatched TLS certificate and key were accepted' >&2
+  exit 1
+fi
+echo 'ok - mismatched TLS certificate and private key fail startup validation'
+
+# Explicit NGINX_TLS_MODE=http serves HTTP with the shared security headers (and without HSTS).
 docker run --rm --network "${COMPOSE_PROJECT_NAME}_default" \
+  -e NGINX_TLS_MODE=http \
+  -e FRONTEND_URL=http://localhost/testflow \
   -v "$tmp/no-certificates:/etc/nginx/ssl:ro" \
   --entrypoint sh "${COMPOSE_PROJECT_NAME}-nginx-service" -ec '
     /etc/nginx/entrypoint.sh &
     nginx_pid=$!
     trap "kill $nginx_pid; wait $nginx_pid || true" EXIT
     for attempt in 1 2 3 4 5; do
-      if wget -q -O /tmp/index http://127.0.0.1:8080/testflow/; then
+      if wget -q -S -O /tmp/index http://127.0.0.1:8080/testflow/ 2>/tmp/headers; then
         grep -q "<html" /tmp/index
-        echo "ok - HTTP fallback without certificates"
+        grep -qi "^  X-Frame-Options: SAMEORIGIN" /tmp/headers
+        grep -qi "^  X-Content-Type-Options: nosniff" /tmp/headers
+        grep -qi "^  Referrer-Policy: strict-origin-when-cross-origin" /tmp/headers
+        grep -qi "^  Permissions-Policy: geolocation=()" /tmp/headers
+        grep -qi "^  Content-Security-Policy: default-src" /tmp/headers
+        if grep -qi "^  Strict-Transport-Security:" /tmp/headers; then
+          echo "HSTS must not be emitted on plain HTTP mode" >&2
+          exit 1
+        fi
+        echo "ok - explicit HTTP mode serves frontend with shared security headers"
         exit 0
       fi
       sleep 1

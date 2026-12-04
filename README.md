@@ -29,15 +29,15 @@ cp .env.example .env   # defina JWT_SECRET, FRONTEND_URL e TESTFLOW_ADMIN_PASSWO
 docker compose up -d
 ```
 
-A partir desse momento, as imagens mais recentes do Github Container Registry (`ghcr.io`) serão orquestradas para rodarem via porta `80` (HTTP web).
+As imagens mais recentes do Github Container Registry (`ghcr.io`) sobem por padrão em modo HTTPS (`NGINX_TLS_MODE=https`), exigindo certificados válidos em `certificados/`. Para operar apenas em HTTP na porta `80` (ambiente local ou atrás de terminação TLS externa), defina explicitamente `NGINX_TLS_MODE=http` no `.env` antes de subir.
 
 As três imagens da aplicação executam sem root. O backend roda com sistema de arquivos raiz somente leitura, sem capabilities (`cap_drop: ALL`) e `no-new-privileges`, escrevendo apenas em `/evidencias_testes`, no volume persistente de configuração (`backend-config`) e em `/tmp`. Antes de iniciar o backend (UID/GID 1000), o
 Compose executa um serviço pontual que ajusta a propriedade do bind `evidencias_testes`. Ele não
 apaga arquivos nem troca volumes, funciona também em atualizações e não precisa de script externo.
 Somente esse serviço de preparação executa como root, sem rede e com acesso de escrita ao bind.
 
-Para HTTPS, coloque o certificado `.crt` e a chave `.key` em `certificados/`. O nginx usa UID/GID
-101 e precisa ler ambos. Ao atualizar uma instalação com chave `root:root` e modo `0600`, ajuste
+O modo padrão do Nginx é HTTPS (`NGINX_TLS_MODE=https`): coloque o certificado `.crt` e a chave `.key` em `certificados/`. O nginx usa UID/GID
+101 e precisa ler ambos. Se os certificados estiverem ausentes, incompletos ou ilegíveis, o serviço falha ao iniciar em vez de cair para HTTP. Ao atualizar uma instalação com chave `root:root` e modo `0600`, ajuste
 o grupo e a leitura antes de subir o serviço (o nginx informa um erro explícito se não puder ler):
 
 ```bash
@@ -50,11 +50,11 @@ Configure `.env` a partir de `.env.example`: `FRONTEND_URL=https://testflow.exam
 define a URL pública única usada nos links de e-mail e permite derivar automaticamente a origem
 `https://testflow.example.com` tanto para o CORS quanto para o Nginx. Para liberar origens extras
 no CORS, use `CORS_ALLOWED_ORIGINS` (lista separada por vírgula contendo apenas `esquema://host[:porta]`,
-sem caminho nem `*`). Se `FRONTEND_URL` usar HTTP, defina explicitamente `NGINX_PUBLIC_ORIGIN=https://testflow.example.com`.
+sem caminho nem `*`). Se `FRONTEND_URL` usar HTTP no modo `https`, defina explicitamente `NGINX_PUBLIC_ORIGIN=https://testflow.example.com`.
 A origem explícita tem prioridade e aceita somente hostname válido e porta entre 1 e 65535,
 sem caminho ou barra final. Sem ambas as configurações, o padrão local é `https://localhost`.
 O redirecionamento preserva o caminho e usa essa origem confiável; o proxy envia o host do upstream.
-As portas públicas continuam 80/443 (internas 8080/8443). Sem certificados, há fallback HTTP.
+As portas públicas continuam 80/443 (internas 8080/8443). Não há fallback HTTP automático: em instalações novas ou migradas sem certificados locais (atrás de terminação TLS externa ou uso local), defina explicitamente `NGINX_TLS_MODE=http` no `.env`.
 
 ### Acesso ao MongoDB e política de autenticação
 
@@ -99,7 +99,7 @@ Grave o resultado no `.env` como `JWT_SECRET=<chave-gerada>`.
 
 ## 🔄 Como Atualizar o Sistema
 
-Quando uma nova versão estiver disponível, verifique se `JWT_SECRET` já está definido no `.env` (veja **Chave JWT, migração e rotação** acima) e execute os comandos abaixo dentro da pasta do projeto:
+Quando uma nova versão estiver disponível, verifique se `JWT_SECRET` já está definido no `.env` (veja **Chave JWT, migração e rotação** acima) e, caso a instalação não tenha certificados em `certificados/`, defina `NGINX_TLS_MODE=http` no `.env` antes de subir. Em seguida, execute os comandos abaixo dentro da pasta do projeto:
 ```bash
 docker compose down
 docker rmi ghcr.io/joaovictor-m/testflow-backend:latest ghcr.io/joaovictor-m/testflow-frontend:latest ghcr.io/joaovictor-m/testflow-nginx:latest 2>/dev/null
