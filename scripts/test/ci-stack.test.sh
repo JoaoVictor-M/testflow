@@ -25,9 +25,10 @@ case "$*" in *playwright*)
   case "${TESTFLOW_LEAK:-}" in
     report) mkdir -p reports/e2e && echo "$password" > reports/e2e/relatorio.txt ;;
     output) echo "$password" ;;
+    code) echo 'FIXTU-RECOD-EFIXT-URECD' ;;
   esac ;;
 esac
-case "$*" in *'run --rm --no-deps -T backend-service'*) cat > /dev/null; echo '$2b$10$fixture' ;; esac
+case "$*" in *'exec -T backend-service node setup-code.js'*) echo 'FIXTU-RECOD-EFIXT-URECD' ;; esac
 case "$TESTFLOW_FAIL_ON:$*" in 'logs mongodb-service:'*'up -d'*) exit 1 ;; esac
 case "$*" in *"$TESTFLOW_FAIL_ON"*) exit 1 ;; esac
 EOF
@@ -67,7 +68,7 @@ for failure in 'up -d' zap-full-scan.py 'logs mongodb-service' 'down -v --rmi lo
 done
 echo 'ok - dast-full propagates every failure and removes temporary secrets'
 
-# e2e starts the full browser stack with seeded admin and redacts/refuses credential leaks.
+# e2e starts the full browser stack, issues a setup code and redacts/refuses credential leaks.
 run_target e2e.sh @never@
 grep -q -- '-f docker-compose.yml -f docker-compose.teste.yml up -d --build --wait --wait-timeout 180 mongodb-service backend-service frontend-service nginx-service' "$tmp/docker.log"
 grep -q -- "--mount type=bind,source=$tmp/home/.cache/tf-scanners/npm,target=/cache/npm" "$tmp/docker.log"
@@ -75,7 +76,7 @@ grep -q -- '-e npm_config_cache=/cache/npm' "$tmp/docker.log"
 grep -q -- '-w /work/tests/e2e' "$tmp/docker.log"
 grep -q 'npx playwright test' "$tmp/docker.log"
 grep -qx 'TESTFLOW_E2E_USER=admin' "$tmp/env.copy"
-grep -qE '^TESTFLOW_E2E_PASSWORD=[a-f0-9]{32}$' "$tmp/env.copy"
+grep -qE '^TESTFLOW_E2E_PASSWORD=Aa1@[a-f0-9]{32}$' "$tmp/env.copy"
 grep -qx 'TESTFLOW_E2E_URL=https://nginx-service:8443' "$tmp/env.copy"
 password=$(sed -n 's/^TESTFLOW_E2E_PASSWORD=//p' "$tmp/env.copy")
 ! grep -qF "$password" "$tmp/docker.log"
@@ -93,8 +94,10 @@ if TESTFLOW_LEAK=report run_target e2e.sh @never@; then echo 'FAIL - e2e accepte
 grep -q 'left a report' "$tmp/output" && cleaned
 if TESTFLOW_LEAK=output run_target e2e.sh @never@; then echo 'FAIL - e2e accepted leaked output' >&2; exit 1; fi
 password=$(sed -n 's/^TESTFLOW_E2E_PASSWORD=//p' "$tmp/env.copy")
-grep -q 'password appears' "$tmp/output" && ! grep -qF "$password" "$tmp/output" && cleaned
-echo 'ok - e2e refuses reports and password leaks'
+grep -q 'appears in the e2e output' "$tmp/output" && ! grep -qF "$password" "$tmp/output" && cleaned
+if TESTFLOW_LEAK=code run_target e2e.sh @never@; then echo 'FAIL - e2e accepted a leaked code' >&2; exit 1; fi
+! grep -qF 'FIXTU-RECOD-EFIXT-URECD' "$tmp/output" && cleaned
+echo 'ok - e2e refuses reports, password and code leaks'
 
 # dast-baseline runs the ZAP plan against the same browser stack.
 run_target dast-baseline.sh @never@
@@ -104,8 +107,8 @@ cleaned
 echo 'ok - dast-baseline runs the plan against the same stack and cleans up'
 
 for target in e2e.sh dast-baseline.sh; do
-  for failure in 'run --rm --no-deps -T backend-service' 'up -d' 'playwright test' 'zap.sh' 'down -v --rmi local --remove-orphans'; do
-    case "$target:$failure" in e2e.sh:zap.sh | dast-baseline.sh:'playwright test') continue ;; esac
+  for failure in 'node setup-code.js' 'up -d' 'playwright test' 'zap.sh' 'down -v --rmi local --remove-orphans'; do
+    case "$target:$failure" in e2e.sh:zap.sh | dast-baseline.sh:'playwright test' | dast-baseline.sh:'node setup-code.js') continue ;; esac
     if run_target "$target" "$failure"; then echo "FAIL - $target accepted failure: $failure" >&2; exit 1; fi
     cleaned
   done

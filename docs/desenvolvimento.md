@@ -32,6 +32,13 @@ sh scripts/dev.sh down    # derruba os contêineres de desenvolvimento
 
 O `scripts/dev.sh` usa o projeto Compose `testflow-dev` (`docker-compose.yml` + `docker-compose.dev.yml`), isolado dos contêineres e volumes da produção. Ele expõe apenas a API em `http://localhost:3000` e o frontend em `http://localhost:5173/testflow/`. Defina `JWT_SECRET` (mínimo de 32 bytes, ex.: `openssl rand -hex 32`) no `.env` para o backend iniciar.
 
+O banco nasce sem contas. Para a primeira configuração no ambiente de desenvolvimento, gere o código e
+informe-o na tela que o frontend abre:
+
+```bash
+docker compose -p testflow-dev -f docker-compose.yml -f docker-compose.dev.yml exec backend-service node setup-code.js
+```
+
 ### Pilha de produção local e smoke das imagens
 
 ```bash

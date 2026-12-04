@@ -1,7 +1,7 @@
 #!/bin/sh
 # Shared helpers for disposable stacks layered over docker-compose.yml + docker-compose.teste.yml.
 # Callers set TESTFLOW_CI_SERVICES to the space-separated service list and TESTFLOW_CI_WEB=1 when
-# the stack needs a throwaway HTTPS certificate and a seeded administrator.
+# the stack needs a throwaway HTTPS certificate and the credentials of a first administrator.
 mask_secret() { [ -z "${GITHUB_ACTIONS:-}" ] || echo "::add-mask::$1"; }
 
 prepare_ci_stack() {
@@ -22,7 +22,7 @@ ci_compose() {
 }
 
 # Browser-facing stack: a throwaway self-signed certificate for nginx (HTTPS mode, as in production)
-# and a random password for the seeded administrator hashed by the backend image.
+# and a random password for the administrator that the browser tests register.
 prepare_ci_web() {
   mkdir "$ci_directory/tls"
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=nginx-service -addext subjectAltName=DNS:nginx-service \
@@ -31,12 +31,9 @@ prepare_ci_web() {
   chmod 755 "$ci_directory/tls"
   chmod 644 "$ci_directory/tls/testflow.key" "$ci_directory/tls/testflow.crt"
   export TESTFLOW_CI_TLS="$ci_directory/tls"
-  ci_admin_password="$(openssl rand -hex 16)"
+  # The prefix satisfies the password rules: upper case, lower case, digit and symbol.
+  ci_admin_password="Aa1@$(openssl rand -hex 16)"
   mask_secret "$ci_admin_password"
-  ci_compose build backend-service
-  TESTFLOW_ADMIN_PASSWORD_HASH=$(printf '%s' "$ci_admin_password" | ci_compose run --rm --no-deps -T backend-service \
-    node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(require('bcryptjs').hashSync(s,10)))")
-  export TESTFLOW_ADMIN_PASSWORD_HASH
   printf '%s\n' 'TESTFLOW_E2E_USER=admin' "TESTFLOW_E2E_PASSWORD=$ci_admin_password" \
     'TESTFLOW_E2E_URL=https://nginx-service:8443' > "$ci_directory/e2e.env"
   unset ci_admin_password
