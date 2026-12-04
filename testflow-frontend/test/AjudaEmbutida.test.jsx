@@ -33,24 +33,25 @@ describe('ajuda embutida descreve só o que a versão entrega', () => {
         expect(text).toMatch(/formulário da demanda não permite marcar como "Testado" sem evidência/i);
     });
 
-    test('projetos listam os campos reais e dizem o que a duplicação copia', async () => {
+    test('projetos listam os campos reais e não oferecem duplicação', async () => {
         const text = await openHelpTab('Projetos');
 
         expect(text).toMatch(/Título/);
         expect(text).toMatch(/Tags/);
         expect(text).not.toMatch(/Descrição|único/);
-        expect(text).toMatch(/demandas e cenários/i);
-        expect(text).toMatch(/evidências \(arquivos\) não são copiadas/i);
+        expect(text).not.toMatch(/Duplica|Deep Clone/i);
         expect(text).not.toMatch(/sistema de arquivos/i);
     });
 
-    test('cenários citam o resultado de cada execução e a duplicação', async () => {
+    test('cenários citam o resultado de cada execução e o que a cópia leva', async () => {
         const text = await openHelpTab('Cenários');
 
         for (const result of ['Aguardando', 'Passou', 'Com Erro']) {
             expect(text).toContain(result);
         }
         expect(text).toMatch(/Duplicar/);
+        expect(text).toMatch(/só os textos/i);
+        expect(text).toMatch(/projetos e demandas não podem ser duplicados/i);
     });
 
     test('evidências não prometem arrastar e soltar e informam tipos e tamanho aceitos', async () => {

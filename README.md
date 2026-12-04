@@ -9,7 +9,7 @@ O **TestFlow** é uma plataforma completa e containerizada para gerenciamento de
 ## 🚀 Funcionalidades
 *   **Gestão de Projetos e Demandas**: Controle total do ciclo de vida, agrupando funcionalidades em níveis lógicos e organizados.
 *   **Evidências**: Envio de vários arquivos de uma vez (até 50 MB cada, em 14 tipos permitidos), pré-visualização no navegador e uma pasta por demanda no servidor.
-*   **Duplicação**: Cópia de projetos com suas demandas e cenários (sem as evidências), útil para o teste de regressão de uma nova versão; demandas e cenários também podem ser duplicados.
+*   **Duplicação de cenários**: A cópia leva só os textos do teste e nasce `Aguardando`, sem link do erro.
 *   **Perfis de acesso**: Autenticação por JWT e três perfis: Administradores, Analistas e Visualizadores (só leitura). *Só administradores gerenciam contas; analistas apenas consultam a lista, e o último administrador não pode ser rebaixado nem excluído.*
 *   **Auditoria**: Painel para administradores consultarem quem criou, editou ou excluiu projetos, demandas, cenários e usuários, com a comparação do antes e do depois.
 *   **Infraestrutura**: Nginx como proxy reverso, MongoDB para os dados e um volume para os arquivos de evidência.

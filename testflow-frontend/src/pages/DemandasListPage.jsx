@@ -52,12 +52,6 @@ const PaperClipIcon = () => (
     <path fillRule="evenodd" d="M8 4a3 3 0 00-3 3v4a5 5 0 0010 0V7a1 1 0 112 0v4a7 7 0 11-14 0V7a5 5 0 0110 0v4a3 3 0 11-6 0V7a1 1 0 012 0v4a1 1 0 102 0V7a3 3 0 00-3-3z" clipRule="evenodd" />
   </svg>
 );
-const DuplicateIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
-    <path d="M7 9a2 2 0 012-2h6a2 2 0 012 2v6a2 2 0 01-2 2H9a2 2 0 01-2-2V9z" />
-    <path d="M5 3a2 2 0 00-2 2v6a2 2 0 002 2V5h8a2 2 0 00-2-2H5z" />
-  </svg>
-);
 // --- FIM DOS ÍCONES ---
 
 const getDemandaStatusClasses = (status) => {
@@ -94,7 +88,6 @@ function DemandasListContent({ projectId }) {
   const [responsavelFilter, setResponsavelFilter] = useState(initialContext.responsavelFilter);
   const [currentPage, setCurrentPage] = useState(initialContext.currentPage);
   const [sortOrder, setSortOrder] = useState(initialContext.sortOrder);
-  const [isClone, setIsClone] = useState(false);
 
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [demandaToDelete, setDemandaToDelete] = useState(null);
@@ -111,17 +104,10 @@ function DemandasListContent({ projectId }) {
   };
   const openCreateModal = () => {
     setDemandaToEdit(null);
-    setIsClone(false);
     setIsModalOpen(true);
   };
   const openEditModal = (demanda) => {
     setDemandaToEdit(demanda);
-    setIsClone(false);
-    setIsModalOpen(true);
-  };
-  const openCloneModal = (demanda) => {
-    setDemandaToEdit(demanda);
-    setIsClone(true);
     setIsModalOpen(true);
   };
 
@@ -530,10 +516,6 @@ function DemandasListContent({ projectId }) {
                               className="p-1.5 rounded-full text-gray-400 hover:text-blue-600 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-colors">
                               <EditIcon />
                             </button>
-                            <button onClick={(e) => { e.stopPropagation(); openCloneModal(demanda); }} title="Duplicar Demanda"
-                              className="p-1.5 rounded-full text-gray-400 hover:text-purple-600 hover:bg-purple-100 dark:hover:bg-purple-900/30 transition-colors">
-                              <DuplicateIcon />
-                            </button>
                             <button onClick={(e) => { e.stopPropagation(); openDeleteModal(demanda); }} title="Deletar Demanda"
                               className="p-1.5 rounded-full text-gray-400 hover:text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors">
                               <TrashIcon />
@@ -599,7 +581,7 @@ function DemandasListContent({ projectId }) {
               <Transition.Child as={Fragment} enter="ease-out duration-300" enterFrom="opacity-0 scale-95" enterTo="opacity-100 scale-100" leave="ease-in duration-200" leaveFrom="opacity-100 scale-100" leaveTo="opacity-0 scale-95">
                 <Dialog.Panel className="w-full max-w-lg transform overflow-hidden rounded-2xl bg-white dark:bg-neutral-800 p-6 text-left align-middle shadow-xl transition-all border border-gray-100 dark:border-neutral-700">
                   <Dialog.Title as="h3" className="text-lg font-medium leading-6 text-gray-900 dark:text-white mb-4">
-                    {demandaToEdit ? (isClone ? 'Duplicar Demanda' : 'Editar Demanda') : 'Adicionar Nova Demanda'}
+                    {demandaToEdit ? 'Editar Demanda' : 'Adicionar Nova Demanda'}
                   </Dialog.Title>
                   <DemandaForm
                     projectId={projectId}
@@ -608,7 +590,6 @@ function DemandasListContent({ projectId }) {
                     onClose={closeModal}
                     isModalOpen={isModalOpen}
                     onOpenEvidence={() => openEvidenceModal(demandaToEdit)}
-                    isClone={isClone}
                   />
                 </Dialog.Panel>
               </Transition.Child>
