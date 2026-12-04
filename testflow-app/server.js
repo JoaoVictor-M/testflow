@@ -606,8 +606,12 @@ app.put('/api/users/:id', authMiddleware, roleMiddleware(['admin']), requireIds,
             user.resetPasswordExpires = null;
         }
         if (roleChanged || passwordChanged) {
-            user.recoveryCodeHash = undefined;
-            user.recoveryCodeExpires = undefined;
+            // Marcados mesmo quando a leitura não os trouxe: o $unset vai na mesma gravação da senha ou
+            // do perfil e alcança um código emitido nesse intervalo.
+            for (const field of ['recoveryCodeHash', 'recoveryCodeExpires']) {
+                user.set(field, undefined);
+                user.markModified(field);
+            }
             user.sessionVersion = (user.sessionVersion ?? 0) + 1;
         }
 

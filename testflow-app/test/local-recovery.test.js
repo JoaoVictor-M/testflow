@@ -171,6 +171,37 @@ describe('recuperação administrativa por código local', () => {
         }
     });
 
+    test('código emitido durante a troca de senha ou de perfil também é anulado', async (t) => {
+        const admin = await User.findOne({ username: 'bia.admin' });
+        const target = await User.findOne({ username: 'ana.admin' });
+        const original = User.prototype.save;
+        let code;
+        t.mock.method(User.prototype, 'save', async function (...args) {
+            code = await codeFor('ana.admin');
+            return original.apply(this, args);
+        });
+
+        for (const change of [{ password: `Cc3@${'c'.repeat(12)}` }, { role: 'viewer' }]) {
+            const response = await call('put', `/api/users/${target._id}`, tokenFor(admin)).send(change);
+
+            assert.equal(response.status, 200);
+            assert.ok(code);
+            assert.equal((await stored('ana.admin')).recoveryCodeHash, undefined, Object.keys(change)[0]);
+            assert.equal((await stored('ana.admin')).recoveryCodeExpires, undefined, Object.keys(change)[0]);
+        }
+    });
+
+    test('evento sem conta exige um autor identificado', async () => {
+        const entry = (actor) => new AuditLog({ action: 'UPDATE', entity: 'User', entityId: new mongoose.Types.ObjectId(), actor });
+
+        for (const actor of [undefined, {}, { name: '   ' }, { name: '', username: ' ' }]) {
+            await assert.rejects(entry(actor).validate(), /user/, JSON.stringify(actor));
+        }
+        for (const actor of [{ name: 'Operador do servidor' }, { username: 'operador' }]) {
+            await entry(actor).validate();
+        }
+    });
+
     test('redefinir a senha por e-mail anula o código pendente', async () => {
         const code = await codeFor('ana.admin');
         await User.updateOne({ username: 'ana.admin' }, { $set: {

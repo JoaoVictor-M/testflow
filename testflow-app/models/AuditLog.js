@@ -21,7 +21,7 @@ const auditLogSchema = new mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User',
         // Quem opera o servidor não tem conta: o evento leva só o retrato do autor.
-        required() { return !this.actor; }
+        required() { return !this.actor?.name?.trim() && !this.actor?.username?.trim(); }
     },
     // Retrato de quem agiu, no momento do evento; registros anteriores não têm.
     actor: actorSchema,
