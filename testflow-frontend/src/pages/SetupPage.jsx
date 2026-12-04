@@ -1,28 +1,12 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
-import { PASSWORD_MAX_LENGTH, PASSWORD_REGEX } from '../utils/password';
+import Field from '../components/Field';
+import { PASSWORD_HINT, PASSWORD_MAX_LENGTH, passwordProblem } from '../utils/password';
 import { previewUsername } from '../utils/username';
 
 const SETUP_COMMAND = 'docker compose exec backend-service node setup-code.js';
 const EMPTY_FORM = { name: '', email: '', password: '', confirmation: '', code: '' };
-
-const Field = ({ label, hint, ...input }) => {
-    const id = useId();
-    const hintId = useId();
-    return (
-        <div>
-            <label htmlFor={id} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{label}</label>
-            <input id={id} aria-describedby={hint ? hintId : undefined} className="input-style py-2.5 text-sm read-only:opacity-70" {...input} />
-            {hint && <p id={hintId} className="mt-1 text-xs text-gray-600 dark:text-gray-400">{hint}</p>}
-        </div>
-    );
-};
-
-const problemWith = ({ password, confirmation }) => {
-    if (password !== confirmation) return 'As senhas não coincidem.';
-    return PASSWORD_REGEX.test(password) ? '' : 'A senha não atende aos requisitos.';
-};
 
 const SetupPage = () => {
     const [form, setForm] = useState(EMPTY_FORM);
@@ -40,7 +24,7 @@ const SetupPage = () => {
 
     const handleSubmit = async (event) => {
         event.preventDefault();
-        const problem = problemWith(form);
+        const problem = passwordProblem(form.password, form.confirmation);
         setError(problem);
         if (problem) return;
 
@@ -73,7 +57,7 @@ const SetupPage = () => {
                     <Field label="Usuário" value={previewUsername(form.name)} readOnly hint="Gerado a partir do nome; é com ele que você entra." />
                     <Field label="E-mail" type="email" autoComplete="email" {...bind('email')} />
                     <Field label="Senha" type="password" autoComplete="new-password" maxLength={PASSWORD_MAX_LENGTH}
-                        hint="Ao menos 8 caracteres, com maiúscula, minúscula, número e um destes: @ $ ! % * ? &" {...bind('password')} />
+                        hint={PASSWORD_HINT} {...bind('password')} />
                     <Field label="Confirmar senha" type="password" autoComplete="new-password" maxLength={PASSWORD_MAX_LENGTH} {...bind('confirmation')} />
                     <Field label="Código de ativação" autoComplete="off" spellCheck={false} {...bind('code')} />
                     <p className="text-xs text-gray-600 dark:text-gray-400">
