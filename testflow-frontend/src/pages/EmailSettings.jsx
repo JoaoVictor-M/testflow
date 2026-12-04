@@ -55,7 +55,6 @@ function EmailSettings() {
                 setHasLoaded(true);
             } catch (error) {
                 if (requestId !== requestIdRef.current || isRequestCanceled(error, controller.signal)) return;
-                console.error('Erro ao buscar configurações:', error);
                 setLoadError('Não foi possível carregar as configurações globais.');
                 toast.error('Erro ao carregar configurações globais.');
             } finally {
@@ -87,7 +86,6 @@ function EmailSettings() {
             });
             toast.success('Configurações salvas. O envio ainda não foi testado.');
         } catch (error) {
-            console.error('Erro ao salvar configurações:', error);
             toast.error(error.response?.data?.message || 'Erro ao salvar configurações.');
         } finally {
             setSaving(false);
@@ -145,7 +143,6 @@ function EmailSettings() {
             });
             toast.success('URLs salvas com sucesso!');
         } catch (error) {
-            console.error('Erro ao salvar URLs:', error);
             toast.error(error.response?.data?.message || 'Erro ao salvar URLs.');
         } finally {
             setSavingAllowlist(false);

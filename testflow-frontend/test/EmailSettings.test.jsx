@@ -41,3 +41,20 @@ test('o teste mostra a mensagem aceita pelo servidor e a falha como alerta', asy
     expect(await screen.findByRole('alert')).toHaveTextContent('Usuário ou senha recusados.');
     expect(screen.queryByText('O servidor aceitou.')).not.toBeInTheDocument();
 });
+
+test('falha ao salvar não escreve no console a requisição com a senha', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failure = Object.assign(new Error('400'), {
+        config: { data: '{"pass":"segredo-sintetico"}' },
+        response: { data: { message: 'Servidor não permitido.' } }
+    });
+    vi.spyOn(api, 'put').mockRejectedValue(failure);
+    const toastError = vi.spyOn(toast, 'error');
+    render(<EmailSettings />);
+
+    const [saveEmail] = await screen.findAllByRole('button', { name: 'Salvar' });
+    await userEvent.click(saveEmail);
+
+    expect(toastError).toHaveBeenCalledWith('Servidor não permitido.');
+    expect(log).not.toHaveBeenCalled();
+});
