@@ -54,7 +54,7 @@ A esteira de segurança (workflow `develop`) aborda quatro pilares essenciais:
 ### 3.4. DAST (Dynamic Application Security Testing)
 - **OWASP ZAP (Zed Attack Proxy):** roda só contra uma stack descartável, com banco temporário e contas sintéticas, depois que o backend responde pronto em `/ready`.
 - **Baseline** (`scripts/check.sh dast`): navega o front pelo Nginx com TLS e aplica as regras passivas; alerta de risco médio ou maior falha.
-- **Completo** (`scripts/check.sh dast-full`): varredura ativa da raiz do backend e, depois, da API descrita em `.zap/endpoints.json`, sem sessão e com os perfis Visualizador, Analista e Administrador. Um teste do backend mantém esse catálogo igual às rotas registradas e ao acesso de cada perfil; a varredura falha se algum endpoint do perfil não for alcançado. Os relatórios ficam nos *Artifacts* da Action, mesmo em falha.
+- **Completo** (`scripts/check.sh dast-full`): varredura ativa da raiz do backend e, depois, da API descrita em `.zap/endpoints.json`, sem sessão e com os perfis Visualizador, Analista e Administrador. Um teste do backend mantém esse catálogo igual às rotas registradas e ao acesso de cada perfil; a varredura falha se algum endpoint do perfil não for alcançado. Só nessa stack descartável os limites de tentativas são elevados, para que os ataques cheguem aos endpoints; os limites em si são cobertos pelos testes do backend. Os relatórios ficam nos *Artifacts* da Action, mesmo em falha.
 
 ### 3.5. O que bloqueia uma versão
 

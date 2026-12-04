@@ -194,6 +194,8 @@ describe('recuperação e redefinição de senha', () => {
             assert.equal(defaults.windowMs, 900000);
             assert.equal(defaults.forgotIdentityMax, 5);
             assert.equal(defaults.forgotIpMax, 20);
+            assert.equal(defaults.setupIpMax, 10);
+            assert.equal(getRecoveryRateLimitConfig({ RECOVERY_SETUP_IP_MAX: '25' }).setupIpMax, 25);
         });
     });
 

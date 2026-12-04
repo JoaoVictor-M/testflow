@@ -15,6 +15,7 @@ cat > "$tmp/bin/docker" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$TESTFLOW_DOCKER_LOG"
 printf '%s\n' "${TESTFLOW_CI_PROJECT:-}" > "$TESTFLOW_PROJECT_LOG"
+case "$*" in *'up -d'*) env | grep '^RECOVERY_' > "$TESTFLOW_PROJECT_LOG.limits" || true ;; esac
 case "$*" in *'up -d'*'nginx-service'*) [ -f "$TESTFLOW_CI_TLS/testflow.crt" ] && [ -f "$TESTFLOW_CI_TLS/testflow.key" ] || exit 1 ;; esac
 previous=
 for argument in "$@"; do
@@ -54,6 +55,7 @@ grep -q -- '--user 1001:1001 -w /zap/wrk -e HOME=/tmp -e USER=zap -e JAVA_TOOL_O
 grep -q 'zap-full-scan.py -t http://backend-service:3000 -r report_html.html' "$tmp/docker.log"
 cleaned
 echo 'ok - dast-full runs on isolated production+test layers and cleans up'
+[ "$(grep -c '_MAX=1000000$' "$tmp/project.limits")" -eq 5 ]
 
 grep -q 'node:[0-9.]*@sha256:[0-9a-f]* node scripts/ci/dast-api.cjs seed reports/zap /secrets' "$tmp/docker.log"
 for profile in anonymous viewer analyst admin; do
@@ -110,6 +112,7 @@ echo 'ok - e2e refuses reports, password and code leaks'
 
 # dast-baseline runs the ZAP plan against the same browser stack.
 run_target dast-baseline.sh @never@
+[ ! -s "$tmp/project.limits" ] # only the full scan raises the attempt limits
 grep -q -- '-f docker-compose.yml -f docker-compose.teste.yml up -d --build --wait --wait-timeout 180 mongodb-service backend-service frontend-service nginx-service' "$tmp/docker.log"
 grep -q 'zap.sh -cmd -autorun /zap/plan/baseline.yaml' "$tmp/docker.log"
 cleaned

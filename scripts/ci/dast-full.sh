@@ -8,6 +8,10 @@ ZAP_IMAGE=ghcr.io/zaproxy/zaproxy:stable@sha256:9624669db72f54d86c4b46a7064518bd
 node_image=$(sed -n 's/^NODE_IMAGE=//p' scripts/check.sh)
 export FRONTEND_URL=http://backend-service:3000
 TESTFLOW_CI_SERVICES='mongodb-service backend-service'
+# The attempt limits would answer the attacks before they reach the endpoints, and a limit hit in the
+# middle of a comparison reads as an injection. The backend tests cover the limits themselves.
+export RECOVERY_FORGOT_IDENTITY_MAX=1000000 RECOVERY_FORGOT_IP_MAX=1000000 \
+  RECOVERY_RESET_IP_MAX=1000000 RECOVERY_RESET_TOKEN_MAX=1000000 RECOVERY_SETUP_IP_MAX=1000000
 rm -rf reports/zap
 mkdir -p reports/zap
 open_ci_stack
