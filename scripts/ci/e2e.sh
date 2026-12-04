@@ -14,6 +14,10 @@ if ! mkdir -p "$npm_cache" 2>/dev/null || [ ! -d "$npm_cache" ] || [ ! -w "$npm_
 fi
 rm -rf reports/e2e
 open_ci_stack
+# The first test registers the administrator on the setup screen, with a code issued like an operator does.
+setup_code=$(ci_compose exec -T backend-service node setup-code.js)
+mask_secret "$setup_code"
+printf 'TESTFLOW_E2E_SETUP_CODE=%s\n' "$setup_code" >> "$ci_directory/e2e.env"
 # The image carries the browsers; npm only installs the test runner, without install scripts.
 output="$ci_directory/e2e.out"
 status=0
@@ -22,13 +26,14 @@ docker run --rm --init --shm-size=1g --user "$(id -u):$(id -g)" -e HOME=/tmp -e 
   --env-file "$ci_directory/e2e.env" \
   --network "${TESTFLOW_CI_PROJECT}_default" -v "$PWD":/work -w /work/tests/e2e "$PLAYWRIGHT_IMAGE" \
   sh -c 'npm ci --ignore-scripts --no-audit --no-fund && npx playwright test' > "$output" 2>&1 || status=$?
-# The CI log shows the output, so it is printed without the administrator's generated password, and
+# The CI log shows the output, so it is printed without the administrator's generated password or the
+# activation code, and
 # the run publishes no report: the browser steps carry the typed values, and a report embeds them in a
 # form no text search sees.
 password=$(sed -n 's/^TESTFLOW_E2E_PASSWORD=//p' "$ci_directory/e2e.env")
-sed "s/$password/***/g" "$output"
-if grep -qF -- "$password" "$output"; then
-  echo 'ci-e2e: the generated password appears in the e2e output' >&2
+sed -e "s/$password/***/g" -e "s/$setup_code/***/g" "$output"
+if grep -qF -e "$password" -e "$setup_code" "$output"; then
+  echo 'ci-e2e: the generated password or code appears in the e2e output' >&2
   exit 1
 fi
 if [ -e reports/e2e ]; then

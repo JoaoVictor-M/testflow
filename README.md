@@ -25,7 +25,7 @@ Consulte o histórico de versões em [CHANGELOG.md](https://github.com/JoaoVicto
 Suba o sistema em produção em poucas linhas:
 ```bash
 git clone https://github.com/JoaoVictor-M/testflow-prod.git testflow && cd testflow
-cp .env.example .env   # defina JWT_SECRET, FRONTEND_URL e TESTFLOW_ADMIN_PASSWORD_HASH
+cp .env.example .env   # defina JWT_SECRET e FRONTEND_URL
 docker compose up -d
 ```
 
@@ -66,20 +66,20 @@ O MongoDB não publica porta no host e o backend valida `MONGO_URI`, `MONGO_ALLO
 
 ### Primeiro administrador
 
-O banco nasce sem usuários: o `admin` só é criado na primeira subida de um volume `mongo-data` novo,
-e só a partir de um hash bcrypt (custo 10 ou mais) que você fornece. Antes do primeiro `docker compose up`:
+Não existe conta padrão. Numa instalação nova, o TestFlow abre a tela **Bem-vindo ao TestFlow**, que
+pede um código de ativação gerado por quem administra o servidor (Linux ou Windows):
 
-1. Gere o hash da senha escolhida, sem deixá-la no histórico do shell:
-   ```bash
-   read -rs SENHA && printf '%s' "$SENHA" | docker compose run --rm --no-deps -T backend-service \
-     node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(require('bcryptjs').hashSync(s,10)))"
-   ```
-2. Grave a saída no `.env`, entre aspas simples por causa dos `$`:
-   `TESTFLOW_ADMIN_PASSWORD_HASH='$2b$10$...'`
-3. Suba o sistema. O log do MongoDB (`docker compose logs mongodb-service`) diz se o admin foi criado,
-   se a variável faltou ou se o hash é inválido.
+```bash
+docker compose exec backend-service node setup-code.js
+```
 
-Instalações que já têm dados não mudam: o seed não roda de novo.
+O código vale por 15 minutos e serve uma única vez; gerar outro substitui o anterior. Na tela, informe
+nome completo, e-mail, senha e o código. O usuário é gerado a partir do nome (por exemplo,
+`joao.mello`) e, concluída a configuração, entre pela tela de login normal. Não é preciso SMTP.
+
+Depois disso a configuração não reabre, mesmo que não reste nenhum Administrador, e o comando passa a
+recusar a emissão. Instalações que já têm usuários não mudam: continuam com as contas atuais, e a
+variável `TESTFLOW_ADMIN_PASSWORD_HASH`, se ainda estiver no `.env`, pode ser removida.
 
 ### Chave JWT, migração e rotação
 

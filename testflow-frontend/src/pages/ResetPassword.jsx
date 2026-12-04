@@ -4,9 +4,9 @@ import api from '../api';
 import toast from 'react-hot-toast/headless';
 import DeveloperCreditsModal from '../components/DeveloperCreditsModal';
 import HelpTooltip from '../components/HelpTooltip';
+import { PASSWORD_REGEX } from '../utils/password';
 
 const APP_BASE_PATH = (import.meta.env.BASE_URL || '/testflow/').replace(/\/+$/, '') || '/testflow';
-const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/;
 
 function ResetPassword() {
     const { token: paramToken } = useParams();

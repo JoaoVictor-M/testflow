@@ -98,7 +98,7 @@ for forbidden in .env.local .env.production extra.env debug.log logs/app.log tls
     exit 1
   fi
 done
-for required in app/index.js app/server.js app/config/runtime.js app/config/allowlist.json; do
+for required in app/index.js app/server.js app/setup-code.js app/config/runtime.js app/config/allowlist.json; do
   if ! grep -qx "$required" "$tmp/files.txt"; then
     echo "infra-security: required runtime file missing from backend image: $required" >&2
     exit 1
@@ -115,7 +115,7 @@ root_pass="$(openssl rand -hex 20)"
 app_user="app_$(openssl rand -hex 4)"
 app_pass="$(openssl rand -hex 20)"
 jwt_secret="$(openssl rand -hex 32)"
-admin_pass="$(openssl rand -hex 16)"
+admin_pass="Aa1@$(openssl rand -hex 16)"
 admin_hash=$(printf '%s' "$admin_pass" | docker run --rm -i "$build_tag" \
   node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(require('bcryptjs').hashSync(s,10)))")
 
@@ -125,7 +125,6 @@ printf '%s\n' \
   "MONGO_INITDB_ROOT_PASSWORD=$root_pass" \
   "MONGO_APP_USERNAME=$app_user" \
   "MONGO_APP_PASSWORD=$app_pass" \
-  "TESTFLOW_ADMIN_PASSWORD_HASH='$admin_hash'" \
   "JWT_SECRET=$jwt_secret" \
   "MONGO_URI=mongodb://${app_user}:${app_pass}@mongodb-service:27017/testflow-db?authSource=testflow-db" \
   "MONGO_ALLOWED_HOSTS=mongodb-service" \
@@ -197,9 +196,12 @@ if compose_auth exec -T mongodb-service mongosh --quiet \
   exit 1
 fi
 
-# Backend connects with required auth policy, serves /ready 200, runs as non-root, keeps /app read-only
-# and saves allowlist to the persistent volume.
-compose_auth exec -T -e "PROBE_ADMIN_PASS=$admin_pass" backend-service node -e '
+# A new installation has no account: the operator issues a code inside the read-only container.
+setup_code=$(compose_auth exec -T backend-service node setup-code.js)
+
+# Backend connects with required auth policy, serves /ready 200, runs as non-root, keeps /app read-only,
+# registers the first administrator and saves allowlist to the persistent volume.
+compose_auth exec -T -e "PROBE_ADMIN_PASS=$admin_pass" -e "PROBE_SETUP_CODE=$setup_code" backend-service node -e '
   const assert = require("node:assert/strict");
   const fs = require("node:fs");
   (async () => {
@@ -209,6 +211,12 @@ compose_auth exec -T -e "PROBE_ADMIN_PASS=$admin_pass" backend-service node -e '
     fs.unlinkSync("/evidencias_testes/probe.txt");
     const ready = await fetch("http://127.0.0.1:3000/ready");
     assert.equal(ready.status, 200);
+    const setup = await fetch("http://127.0.0.1:3000/api/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Admin", email: "admin@example.test", password: process.env.PROBE_ADMIN_PASS, code: process.env.PROBE_SETUP_CODE }),
+    });
+    assert.equal(setup.status, 201);
     const login = await fetch("http://127.0.0.1:3000/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -247,7 +255,7 @@ compose_auth exec -T -e "PROBE_ADMIN_PASS=$admin_pass" backend-service node -e '
 
 # None of the synthetic secrets may appear in container logs.
 logs=$(compose_auth logs --no-color mongodb-service backend-service 2>&1)
-for secret in "$root_pass" "$app_pass" "$jwt_secret" "$admin_pass"; do
+for secret in "$root_pass" "$app_pass" "$jwt_secret" "$admin_pass" "$setup_code"; do
   if printf '%s\n' "$logs" | grep -qF "$secret"; then
     echo 'infra-security: synthetic credential leaked into container logs' >&2
     exit 1
@@ -260,7 +268,6 @@ echo 'ok - MongoDB auth, least-privilege app credential and persistent allowlist
 # default (MONGO_AUTH_POLICY absent) fails with clear guidance; MONGO_AUTH_POLICY=legacy-no-auth
 # reads the pre-existing document after container recreation.
 printf '%s\n' \
-  "TESTFLOW_ADMIN_PASSWORD_HASH='$admin_hash'" \
   "JWT_SECRET=$jwt_secret" \
   "MONGO_URI=mongodb://mongodb-service:27017/testflow-db" \
   "MONGO_ALLOWED_HOSTS=mongodb-service" \
@@ -290,13 +297,15 @@ services:
 EOF
 
 # Phase A: legacy installation initializes a persistent volume without MongoDB auth/app user
-# and stores a document.
+# and stores a document and the administrator that older releases seeded, without email.
 if ! compose_legacy up -d --wait --wait-timeout 90 mongodb-service; then
   compose_legacy logs --no-color mongodb-service >&2 || true
   exit 1
 fi
 compose_legacy exec -T mongodb-service mongosh --quiet "mongodb://127.0.0.1:27017/testflow-db" \
   --eval 'db.projects.insertOne({ title: "Projeto legado preservado", description: "pre-upgrade" })' >/dev/null
+compose_legacy exec -T -e "LEGACY_HASH=$admin_hash" mongodb-service mongosh --quiet "mongodb://127.0.0.1:27017/testflow-db" \
+  --eval 'db.users.insertOne({ name: "Administrador", username: "admin", password: process.env.LEGACY_HASH, role: "admin" })' >/dev/null
 
 # Simulate upgrade: remove container while preserving the disposable mongo-data volume.
 compose_legacy rm -sf mongodb-service >/dev/null 2>&1
@@ -321,11 +330,17 @@ if ! compose_legacy up -d --wait --wait-timeout 120 mongodb-service backend-serv
   compose_legacy logs --no-color mongodb-service backend-service >&2 || true
   exit 1
 fi
+if compose_legacy exec -T backend-service node setup-code.js >/dev/null 2>&1; then
+  echo 'infra-security: an installation with users must not issue a setup code' >&2
+  exit 1
+fi
 compose_legacy exec -T -e "PROBE_ADMIN_PASS=$admin_pass" backend-service node -e '
   const assert = require("node:assert/strict");
   (async () => {
     const ready = await fetch("http://127.0.0.1:3000/ready");
     assert.equal(ready.status, 200);
+    const status = await fetch("http://127.0.0.1:3000/api/setup/status");
+    assert.deepEqual(await status.json(), { required: false });
     const login = await fetch("http://127.0.0.1:3000/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

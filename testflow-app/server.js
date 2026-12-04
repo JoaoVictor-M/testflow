@@ -59,6 +59,8 @@ const {
     ADMIN_CHANGE_REFUSALS, changeAdminRole, sameAdminStatus, saveIfUnchanged
 } = require('./services/adminRole');
 const { saveWithUsername, usernameFor } = require('./services/username');
+const { createFirstAdmin, isSetupCompleted } = require('./services/setup');
+const { isAcceptablePassword } = require('./utils/passwordUtils');
 const { isDraining, isReady, setDraining } = require('./services/healthService');
 const { connectWithRetry, createGracefulShutdown } = require('./services/lifecycle');
 
@@ -309,8 +311,46 @@ const bcrypt = require('bcryptjs');
 const {
     forgotPasswordLimiter,
     validateResetTokenLimiter,
-    resetPasswordLimiter
+    resetPasswordLimiter,
+    setupLimiter
 } = require('./middleware/recoveryRateLimit');
+
+app.get('/api/setup/status', async (req, res) => {
+    try {
+        res.json({ required: !await isSetupCompleted() });
+    } catch (error) {
+        logger.error('Falha ao consultar a primeira configuração', { err: error });
+        res.status(500).json({ message: 'Erro ao consultar a configuração.' });
+    }
+});
+
+const SETUP_FIELDS = { name: 'text', email: 'text', password: 'text', code: 'text' };
+const SETUP_REFUSALS = {
+    completed: [409, 'A instalação já foi configurada.'],
+    invalidCode: [403, 'Código de ativação inválido ou vencido. Gere um novo no servidor.']
+};
+
+// Pública por natureza: quem autoriza é o código emitido no servidor. Não abre sessão.
+app.post('/api/setup', setupLimiter, acceptBody(SETUP_FIELDS, Object.keys(SETUP_FIELDS)), async (req, res) => {
+    try {
+        if (!isAcceptablePassword(req.body.password)) {
+            return res.status(400).json({ message: 'A senha não atende aos requisitos de segurança.' });
+        }
+        const { outcome, admin } = await createFirstAdmin(req.body);
+        if (outcome !== 'created') {
+            const [status, message] = SETUP_REFUSALS[outcome];
+            return res.status(status).json({ message });
+        }
+        await logAudit('CREATE', 'User', admin._id, admin._id, { new: cleanAuditData(admin.toObject()) });
+        res.status(201).json({ message: 'Configuração concluída.', username: admin.username });
+    } catch (error) {
+        if (error instanceof mongoose.Error.ValidationError) {
+            return res.status(400).json({ message: Object.values(error.errors)[0].message });
+        }
+        logger.error('Falha na primeira configuração', { err: error });
+        res.status(500).json({ message: 'Não foi possível concluir a configuração. Tente novamente.' });
+    }
+});
 
 const GENERIC_RECOVERY_MESSAGE = 'Se os dados estiverem corretos, um email de recuperação será enviado.';
 
@@ -1709,6 +1749,11 @@ const start = () => {
         serverSelectionTimeoutMS: runtimeConfig.mongoServerSelectionTimeoutMs,
         socketTimeoutMS: runtimeConfig.mongoSocketTimeoutMs,
     };
+
+    // Instalação anterior fica marcada como configurada já na primeira conexão.
+    mongoose.connection.once('connected', () => {
+        isSetupCompleted().catch((err) => logger.error('Falha ao registrar o estado da configuração', { err }));
+    });
 
     const mongoConnector = connectWithRetry({
         connect: () => mongoose.connect(runtimeConfig.mongoUri, mongoOptions),

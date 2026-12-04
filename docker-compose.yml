@@ -20,7 +20,6 @@ services:
       - MONGO_INITDB_ROOT_PASSWORD=${MONGO_INITDB_ROOT_PASSWORD:-}
       - MONGO_APP_USERNAME=${MONGO_APP_USERNAME:-}
       - MONGO_APP_PASSWORD=${MONGO_APP_PASSWORD:-}
-      - TESTFLOW_ADMIN_PASSWORD_HASH=${TESTFLOW_ADMIN_PASSWORD_HASH:-}
     volumes:
       - mongo-data:/data/db
       - ./mongo/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro

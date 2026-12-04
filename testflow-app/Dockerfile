@@ -21,7 +21,7 @@ RUN npm ci --engine-strict --omit=dev && \
     npm cache clean --force && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/lib/node_modules/corepack /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 # Copy only runtime source files, owned by root:root so the non-root user cannot modify application code.
-COPY index.js server.js ./
+COPY index.js server.js setup-code.js ./
 COPY config ./config
 COPY middleware ./middleware
 COPY models ./models

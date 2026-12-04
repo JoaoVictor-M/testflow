@@ -13,6 +13,7 @@ const DEFAULTS = Object.freeze({
 
 const RATE_LIMIT_MESSAGE = 'Muitas tentativas. Aguarde alguns instantes e tente novamente.';
 const MAX_FALLBACK_ENTRIES = 1000;
+const SETUP_IP_MAX = 10;
 
 const parsePositiveInt = (raw, fallback) => {
     const parsed = Number.parseInt(raw, 10);
@@ -179,6 +180,14 @@ const resetPasswordLimiter = createRateLimiter({
     }
 });
 
+const setupLimiter = createRateLimiter({
+    scope: 'setup',
+    windowMs: () => getRecoveryRateLimitConfig().windowMs,
+    getBuckets: (req) => [
+        { dimension: 'ip', value: getClientIp(req, getRecoveryRateLimitConfig().trustProxyHops), max: SETUP_IP_MAX }
+    ]
+});
+
 module.exports = {
     DEFAULTS,
     RATE_LIMIT_MESSAGE,
@@ -187,5 +196,6 @@ module.exports = {
     getRecoveryRateLimitConfig,
     forgotPasswordLimiter,
     validateResetTokenLimiter,
-    resetPasswordLimiter
+    resetPasswordLimiter,
+    setupLimiter
 };

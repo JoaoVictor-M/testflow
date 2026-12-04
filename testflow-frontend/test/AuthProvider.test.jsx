@@ -121,6 +121,10 @@ describe('tratamento centralizado de expiração, 401, 403, rede e múltiplas ab
         const started = new Promise((resolve) => { requestStarted = resolve; });
 
         api.defaults.adapter = (config) => {
+            // O login consulta a primeira configuração ao montar; não é a requisição em teste.
+            if (config.url === '/setup/status') {
+                return Promise.resolve({ data: { required: false }, status: 200, statusText: 'OK', headers: {}, config });
+            }
             if (config.url === '/auth/login') {
                 return Promise.resolve({
                     data: { token, user: viewerClaims },
