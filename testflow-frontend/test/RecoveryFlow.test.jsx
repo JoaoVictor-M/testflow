@@ -41,6 +41,80 @@ describe('fluxo de recuperação e redefinição de senha', () => {
         window.history.replaceState(null, '', '/testflow');
     });
 
+    describe('recuperação por código local', () => {
+        const newPassword = `Aa1@${'x'.repeat(8)}`;
+
+        async function openCodeForm(user) {
+            renderFlow('/forgot-password');
+            await user.click(screen.getByRole('button', { name: 'Sem acesso ao e-mail? Use um código local' }));
+        }
+
+        async function fillCodeForm(user, { password = newPassword, confirmation = password } = {}) {
+            await user.type(screen.getByLabelText('Usuário'), 'ana.admin');
+            await user.type(screen.getByLabelText('Código de recuperação'), 'ABCDE-FGHJK-LMNPQ-RSTUV');
+            await user.type(screen.getByLabelText('Nova senha'), password);
+            await user.type(screen.getByLabelText('Confirmar senha'), confirmation);
+            await user.click(screen.getByRole('button', { name: 'Redefinir senha' }));
+        }
+
+        test('troca a senha sem pedir e-mail e volta ao login com orientação sobre o cadastro', async () => {
+            mockGet.mockResolvedValue({ data: { required: false } });
+            mockPost.mockResolvedValueOnce({ data: { message: 'Senha alterada com sucesso.' } });
+            const user = userEvent.setup();
+            await openCodeForm(user);
+
+            expect(screen.getByLabelText('Usuário')).toHaveFocus();
+            expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
+            expect(screen.getByText('docker compose exec backend-service node recovery-code.js SEU_USUARIO'))
+                .toBeInTheDocument();
+            await fillCodeForm(user);
+
+            expect(mockPost).toHaveBeenCalledWith('/auth/local-recovery', {
+                username: 'ana.admin', code: 'ABCDE-FGHJK-LMNPQ-RSTUV', newPassword,
+            });
+            expect(await screen.findByRole('status')).toHaveTextContent(/confira o e-mail do seu cadastro/i);
+            expect(screen.getByRole('button', { name: 'Entrar' })).toBeInTheDocument();
+        });
+
+        test('não envia senha divergente ou fora dos requisitos', async () => {
+            const user = userEvent.setup();
+            await openCodeForm(user);
+
+            await fillCodeForm(user, { confirmation: `${newPassword}y` });
+            expect(screen.getByRole('alert')).toHaveTextContent('As senhas não coincidem.');
+            for (const label of ['Usuário', 'Código de recuperação', 'Nova senha', 'Confirmar senha']) {
+                await user.clear(screen.getByLabelText(label));
+            }
+            await fillCodeForm(user, { password: 'somente-minusculas' });
+            expect(screen.getByRole('alert')).toHaveTextContent('A senha não atende aos requisitos.');
+            expect(mockPost).not.toHaveBeenCalled();
+        });
+
+        test('mantém o que foi digitado quando o servidor recusa ou não responde', async () => {
+            mockPost
+                .mockRejectedValueOnce({ response: { status: 403, data: { message: 'Usuário ou código inválido.' } } })
+                .mockRejectedValueOnce(new Error('Network Error'));
+            const user = userEvent.setup();
+            await openCodeForm(user);
+
+            await fillCodeForm(user);
+            expect(await screen.findByRole('alert')).toHaveTextContent('Usuário ou código inválido.');
+            expect(screen.getByLabelText('Usuário')).toHaveValue('ana.admin');
+
+            await user.click(screen.getByRole('button', { name: 'Redefinir senha' }));
+            expect(await screen.findByText(/Não foi possível conectar ao servidor/)).toBeInTheDocument();
+        });
+
+        test('permite voltar à recuperação por e-mail', async () => {
+            const user = userEvent.setup();
+            await openCodeForm(user);
+
+            await user.click(screen.getByRole('button', { name: 'Voltar à recuperação por e-mail' }));
+
+            expect(screen.getByRole('button', { name: 'Enviar Link de Recuperação' })).toBeInTheDocument();
+        });
+    });
+
     describe('esqueci minha senha', () => {
         test('exibe resposta genérica sem confirmar existência da conta', async () => {
             mockPost.mockResolvedValueOnce({

@@ -4,6 +4,7 @@ import api from '../api';
 import { ArrowLeft, Mail } from 'lucide-react';
 import DeveloperCreditsModal from '../components/DeveloperCreditsModal';
 import HelpTooltip from '../components/HelpTooltip';
+import LocalRecoveryForm from '../components/LocalRecoveryForm';
 
 const DEFAULT_RECOVERY_MESSAGE = 'Se os dados estiverem corretos, um email de recuperação será enviado.';
 
@@ -15,6 +16,7 @@ const ForgotPassword = () => {
     const [confirmationMessage, setConfirmationMessage] = useState(DEFAULT_RECOVERY_MESSAGE);
     const [error, setError] = useState('');
     const [showCreditsModal, setShowCreditsModal] = useState(false);
+    const [useLocalCode, setUseLocalCode] = useState(false);
     const navigate = useNavigate();
     const errorRef = useRef(null);
     const confirmationRef = useRef(null);
@@ -98,56 +100,73 @@ const ForgotPassword = () => {
                             <p className="text-gray-300 leading-relaxed">
                                 Informe o usuário e o email cadastrados. Por segurança, a mensagem de confirmação não indica se a conta existe. Se não receber o link, aguarde alguns minutos ou procure um administrador.
                             </p>
+                            <p className="mt-2 text-gray-300 leading-relaxed">
+                                Sem acesso ao e-mail cadastrado? O Administrador pode usar um código de recuperação, gerado pelo responsável pela instalação ou pela infraestrutura do TestFlow.
+                            </p>
                         </HelpTooltip>
                     </div>
                     <p className="text-sm text-gray-500 dark:text-gray-400 mt-2">
-                        Digite seu usuário e email para receber um link de redefinição.
+                        {useLocalCode
+                            ? 'Redefina a senha de uma conta de Administrador com o código gerado no servidor.'
+                            : 'Digite seu usuário e email para receber um link de redefinição.'}
                     </p>
                 </div>
 
-                {error && (
-                    <div role="alert" ref={errorRef} tabIndex={-1} className="bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 p-3 rounded-lg text-sm mb-4 border border-red-100 dark:border-red-900/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500">
-                        {error}
-                    </div>
+                {useLocalCode ? <LocalRecoveryForm /> : (
+                    <>
+                        {error && (
+                            <div role="alert" ref={errorRef} tabIndex={-1} className="bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 p-3 rounded-lg text-sm mb-4 border border-red-100 dark:border-red-900/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500">
+                                {error}
+                            </div>
+                        )}
+
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            <div>
+                                <label htmlFor={usernameId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Usuário</label>
+                                <input
+                                    id={usernameId}
+                                    autoComplete="username"
+                                    type="text"
+                                    value={username}
+                                    onChange={(e) => setUsername(e.target.value)}
+                                    className="w-full input-style"
+                                    placeholder="Seu nome de usuário"
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label htmlFor={emailId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
+                                <input
+                                    id={emailId}
+                                    autoComplete="email"
+                                    type="email"
+                                    value={email}
+                                    onChange={(e) => setEmail(e.target.value)}
+                                    className="w-full input-style"
+                                    placeholder="seu.email@exemplo.com"
+                                    required
+                                />
+                            </div>
+
+                            <button
+                                type="submit"
+                                disabled={loading}
+                                aria-busy={loading}
+                                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-md transition-all disabled:opacity-70 disabled:cursor-not-allowed mt-2"
+                            >
+                                {loading ? 'Enviando...' : 'Enviar Link de Recuperação'}
+                            </button>
+                        </form>
+                    </>
                 )}
 
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <div>
-                        <label htmlFor={usernameId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Usuário</label>
-                        <input
-                            id={usernameId}
-                            autoComplete="username"
-                            type="text"
-                            value={username}
-                            onChange={(e) => setUsername(e.target.value)}
-                            className="w-full input-style"
-                            placeholder="Seu nome de usuário"
-                            required
-                        />
-                    </div>
-                    <div>
-                        <label htmlFor={emailId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
-                        <input
-                            id={emailId}
-                            autoComplete="email"
-                            type="email"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            className="w-full input-style"
-                            placeholder="seu.email@exemplo.com"
-                            required
-                        />
-                    </div>
-
-                    <button
-                        type="submit"
-                        disabled={loading}
-                        aria-busy={loading}
-                        className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-md transition-all disabled:opacity-70 disabled:cursor-not-allowed mt-2"
-                    >
-                        {loading ? 'Enviando...' : 'Enviar Link de Recuperação'}
-                    </button>
-                </form>
+                <button
+                    type="button"
+                    onClick={() => { setError(''); setUseLocalCode((current) => !current); }}
+                    className="mt-4 w-full text-center text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
+                    {useLocalCode ? 'Voltar à recuperação por e-mail' : 'Sem acesso ao e-mail? Use um código local'}
+                </button>
 
                 <div className="mt-6 pt-6 border-t border-gray-100 dark:border-neutral-800 text-center text-xs text-gray-400 dark:text-gray-500">
                     <p>

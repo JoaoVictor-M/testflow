@@ -98,7 +98,7 @@ for forbidden in .env.local .env.production extra.env debug.log logs/app.log tls
     exit 1
   fi
 done
-for required in app/index.js app/server.js app/setup-code.js app/config/runtime.js app/config/allowlist.json; do
+for required in app/index.js app/server.js app/setup-code.js app/recovery-code.js app/config/runtime.js app/config/allowlist.json; do
   if ! grep -qx "$required" "$tmp/files.txt"; then
     echo "infra-security: required runtime file missing from backend image: $required" >&2
     exit 1
