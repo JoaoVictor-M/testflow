@@ -1,12 +1,24 @@
+const { createHash, randomUUID } = require('node:crypto');
+const mongoose = require('mongoose');
 const nodemailer = require('nodemailer');
+const PendingEmail = require('../models/PendingEmail');
 const SystemConfig = require('../models/SystemConfig');
+const User = require('../models/User');
 const { logger } = require('../utils/logger');
 require('dotenv').config({ quiet: true }); // o aviso do dotenv não é JSON
 
-let transporter = null;
-
 // Prazos curtos: o teste de configuração responde antes do limite do proxy.
 const TIMEOUTS = { connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000 };
+
+const MINUTE = 60000;
+// Reserva de uma mensagem por um worker; se ele morrer, outro retoma depois deste prazo.
+const LEASE_MS = 5 * MINUTE;
+// Espera depois de cada falha; esgotada a lista, a mensagem é descartada.
+const RETRY_DELAYS_MS = [1, 5, 30, 120, 720].map((minutes) => minutes * MINUTE);
+const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
+const RESET_TTL_MS = 60 * MINUTE;
+const MESSAGE_TTL_MS = 7 * 24 * 60 * MINUTE;
+const QUEUE_INTERVAL_MS = 30000;
 
 // Priority: DB > Env. As credenciais do ambiente valem só para o servidor do ambiente.
 const resolveSettings = (saved = {}) => {
@@ -58,19 +70,14 @@ const buildTransport = (saved) => {
     return nodemailer.createTransport(options, { from: from || user || 'noreply@testflow.local' });
 };
 
-const createTransporter = async () => {
+// Sem cache: cada envio usa a configuração salva agora, em qualquer worker.
+const currentTransport = async () => {
     try {
-        transporter = buildTransport(await readSavedSettings());
-        if (transporter) logger.info('Email: transporter inicializado');
-        else logger.warn('Email: servidor SMTP não configurado ou fora da lista permitida, nada será enviado');
+        return buildTransport(await readSavedSettings());
     } catch (err) {
-        logger.error('Email: falha ao inicializar o transporter', { err });
+        logger.error('Email: falha ao ler a configuração SMTP', { err });
+        return null;
     }
-};
-
-const getTransporter = async () => {
-    if (!transporter) await createTransporter();
-    return transporter;
 };
 
 const failureReason = (error) => {
@@ -81,7 +88,7 @@ const failureReason = (error) => {
     return 'connection';
 };
 
-// Usa a configuração salva agora, sem o cache do processo. Não enfileira.
+// Não enfileira.
 const sendTestEmail = async (to) => {
     const saved = await readSavedSettings();
     if (!isServerAllowed(saved)) return 'not_allowed';
@@ -100,33 +107,62 @@ const sendTestEmail = async (to) => {
     }
 };
 
-const PendingEmail = require('../models/PendingEmail');
+// Sem reserva vigente nem espera em curso; registros antigos não têm o campo.
+const due = () => ({ nextAttemptAt: { $not: { $gt: new Date() } } });
 
-const sendEmail = async (to, subject, html, type = 'generic') => {
-    const transport = await getTransporter();
+const newClaim = () => ({ claimId: randomUUID(), nextAttemptAt: new Date(Date.now() + LEASE_MS), lastAttempt: new Date() });
 
-    // Internal function to attempt sending
-    const attemptSend = async () => {
-        if (!transport) throw new Error('Transporter not initialized');
-        await transport.sendMail({ to, subject, html });
-    };
+// Redefinição vence antes das demais mensagens.
+const expired = () => {
+    const olderThan = (ms) => ({ $lt: new Date(Date.now() - ms) });
+    return [{ type: 'reset', createdAt: olderThan(RESET_TTL_MS) }, { createdAt: olderThan(MESSAGE_TTL_MS) }];
+};
 
+// Atômico: dois workers nunca reservam a mesma mensagem, e a vencida não é reservada.
+const claimNext = () => PendingEmail.findOneAndUpdate(
+    { ...due(), attempts: { $lt: MAX_ATTEMPTS }, $nor: expired() },
+    { $set: newClaim(), $inc: { attempts: 1 } },
+    { new: true, sort: { nextAttemptAt: 1, createdAt: 1 } }
+);
+
+const releaseAfterFailure = async ({ _id, claimId, attempts }, error) => {
+    const claimed = { _id, claimId };
+    if (attempts >= MAX_ATTEMPTS) return PendingEmail.deleteOne(claimed);
+    return PendingEmail.updateOne(claimed, {
+        $set: { status: 'failed', errorLog: error.message, nextAttemptAt: new Date(Date.now() + RETRY_DELAYS_MS[attempts - 1]) },
+        $unset: { claimId: 1 }
+    });
+};
+
+// 'accepted' é o aceite do servidor SMTP, não a entrega na caixa de entrada.
+const deliver = async (transport, message) => {
+    const { _id, to, subject, html, type } = message;
     try {
-        await attemptSend();
-        logger.info('Email enviado', { type });
-    } catch (error) {
-        logger.error('Email: falha no envio, salvando na fila', { type, err: error });
-
-        // Queue the email
-        await PendingEmail.create({
-            to,
-            subject,
-            html,
-            type,
-            status: 'pending',
-            errorLog: error.message
-        });
+        await transport.sendMail({ to, subject, html });
+    } catch (err) {
+        logger.error('Email: falha no envio, mensagem na fila', { type, err });
+        await releaseAfterFailure(message, err)
+            .catch((error) => logger.error('Email: falha ao reagendar', { type, err: error }));
+        return 'pending';
     }
+    logger.info('Email enviado', { type });
+    // A mensagem leva link de acesso: aceita, não fica guardada. Se a remoção falhar, há reenvio
+    // quando a reserva expirar.
+    await PendingEmail.deleteOne({ _id })
+        .catch((err) => logger.error('Email: aceito, mas não removido da fila', { type, err }));
+    return 'accepted';
+};
+
+// Gravada e reservada antes do envio: se o processo cair no meio, a fila retoma.
+const sendEmail = async (to, subject, html, type = 'generic') => {
+    const transport = await currentTransport();
+    const claim = transport ? { ...newClaim(), attempts: 1 } : {};
+    const message = await PendingEmail.create({ to, subject, html, type, ...claim });
+    if (!transport) {
+        logger.warn('Email: sem servidor SMTP utilizável, mensagem na fila', { type });
+        return 'pending';
+    }
+    return deliver(transport, message);
 };
 
 const sendInviteEmail = async (to, username, name, setupLink) => {
@@ -208,7 +244,7 @@ const sendInviteEmail = async (to, username, name, setupLink) => {
     </body>
     </html>
     `;
-    await sendEmail(to, subject, html, 'invite');
+    return sendEmail(to, subject, html, 'invite');
 };
 
 // O usuário tem só letras, números e ponto: dispensa escape no HTML.
@@ -216,7 +252,7 @@ const sendLoginChangedEmail = async (to, username) => {
     const html = `
         <p>O seu usuário de acesso ao TestFlow mudou para <strong>${username}</strong>.</p>
         <p>Use o novo usuário no próximo login.</p>`;
-    await sendEmail(to, 'Seu usuário de acesso mudou - TestFlow', html, 'login-changed');
+    return sendEmail(to, 'Seu usuário de acesso mudou - TestFlow', html, 'login-changed');
 };
 
 const sendResetPasswordEmail = async (to, name, resetLink) => {
@@ -289,53 +325,60 @@ const sendResetPasswordEmail = async (to, name, resetLink) => {
     </body>
     </html>
     `;
-    await sendEmail(to, subject, html, 'reset');
+    return sendEmail(to, subject, html, 'reset');
 };
 
+// Convite e redefinição só são reenviados enquanto o link ainda abre a conta.
+const hasLiveLink = async ({ type, html }) => {
+    if (type !== 'invite' && type !== 'reset') return true;
+    const token = html.match(/href="[^"]*\/reset-password\/([a-f0-9]+)"/)?.[1];
+    return Boolean(token && await User.exists({
+        resetPasswordToken: createHash('sha256').update(token).digest('hex'),
+        resetPasswordExpires: { $gt: new Date() }
+    }));
+};
+
+const purgeQueue = () => PendingEmail.deleteMany({
+    $or: [{ status: 'sent' }, ...expired(), { attempts: { $gte: MAX_ATTEMPTS }, ...due() }]
+});
+
 const processQueue = async () => {
-    const transport = await getTransporter();
+    await purgeQueue();
 
-    if (!transport) {
-        logger.warn('Email: fila não processada, transporter não está pronto');
-        return;
-    }
-
-    // A mensagem leva link de acesso: depois de enviada, não fica guardada.
-    await PendingEmail.deleteMany({ status: 'sent' });
-
-    const pendingEmails = await PendingEmail.find({ status: { $in: ['pending', 'failed'] }, attempts: { $lt: 5 } });
-
-    if (pendingEmails.length === 0) {
-        return;
-    }
-
-    logger.info('Email: processando a fila', { pending: pendingEmails.length });
-
-    for (const email of pendingEmails) {
-        try {
-            await transport.sendMail({
-                to: email.to,
-                subject: email.subject,
-                html: email.html
-            });
-
-            await email.deleteOne();
-            logger.info('Email da fila enviado', { type: email.type });
-        } catch (err) {
-            email.status = 'failed';
-            email.attempts += 1;
-            email.lastAttempt = Date.now();
-            email.errorLog = err.message;
-            await email.save();
-            logger.error('Email da fila: falha no envio', { type: email.type, err });
+    for (let transport = await currentTransport(); transport; transport = await currentTransport()) {
+        const message = await claimNext();
+        if (!message) return;
+        if (await hasLiveLink(message)) {
+            await deliver(transport, message);
+        } else {
+            await PendingEmail.deleteOne({ _id: message._id });
+            logger.info('Email descartado da fila: o link não vale mais', { type: message.type });
         }
     }
 };
 
-const reloadConfig = async () => {
-    await createTransporter();
-    // Trigger queue processing on config reload
-    processQueue();
+// Configuração salva: o que aguardava nova tentativa sai já; o que está em envio não é tocado.
+const flushQueue = async () => {
+    await PendingEmail.updateMany({ claimId: null }, { $set: { nextAttemptAt: new Date() } });
+    await processQueue();
 };
 
-module.exports = { isServerAllowed, sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail, sendTestEmail, reloadConfig, processQueue };
+// Um por processo web; a reserva atômica coordena todos. Devolve a função que o para.
+const startQueueWorker = (intervalMs = QUEUE_INTERVAL_MS) => {
+    let running = false;
+    const timer = setInterval(async () => {
+        if (running || mongoose.connection.readyState !== 1) return;
+        running = true;
+        try {
+            await processQueue();
+        } catch (err) {
+            logger.error('Email: falha ao processar a fila', { err });
+        } finally {
+            running = false;
+        }
+    }, intervalMs);
+    timer.unref();
+    return () => clearInterval(timer);
+};
+
+module.exports = { isServerAllowed, sendInviteEmail, sendLoginChangedEmail, sendResetPasswordEmail, sendTestEmail, flushQueue, processQueue, startQueueWorker };

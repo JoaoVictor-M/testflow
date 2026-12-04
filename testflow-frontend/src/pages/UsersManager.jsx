@@ -184,10 +184,10 @@ const UsersManager = () => {
         if (!userToReset) return;
         try {
             await api.post('/auth/forgot-password', { username: userToReset.username, email: userToReset.email });
-            toast.success(`Email de redefinição enviado para ${userToReset.username}`);
+            toast.success(`Redefinição solicitada para ${userToReset.username}. O envio do e-mail não é confirmado.`);
         } catch (err) {
             console.error(err);
-            toast.error('Erro ao enviar email de redefinição.');
+            toast.error('Erro ao solicitar a redefinição de senha.');
             throw err;
         }
     };

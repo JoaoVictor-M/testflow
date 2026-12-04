@@ -11,6 +11,9 @@ const pendingEmailSchema = new mongoose.Schema({
         default: 'pending'
     },
     attempts: { type: Number, default: 0 },
+    // Fim da reserva de quem está enviando ou, sem reserva, hora da próxima tentativa.
+    nextAttemptAt: { type: Date, default: Date.now },
+    claimId: { type: String },
     errorLog: { type: String },
     createdAt: { type: Date, default: Date.now },
     lastAttempt: { type: Date }

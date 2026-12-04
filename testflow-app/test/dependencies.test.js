@@ -3,24 +3,23 @@ const { test } = require('node:test');
 const fs = require('node:fs');
 const nodemailer = require('nodemailer');
 const SystemConfig = require('../models/SystemConfig');
-const PendingEmail = require('../models/PendingEmail');
+const { fakeQueue } = require('./support/queue');
 
 test('email service sends invitations and resets with the upgraded mailer, and queues failures', async (t) => {
     const messages = [];
-    const queued = [];
     const settings = {
         host: 'smtp.example.test', port: 587, secure: false,
         user: 'smtp-user', pass: 'fixture-only', from: 'sender@example.test'
     };
     process.env.SMTP_ALLOWED_HOSTS = `${settings.host}:${settings.port}`;
     t.mock.method(SystemConfig, 'findOne', async () => ({ value: settings }));
-    t.mock.method(PendingEmail, 'create', async (email) => queued.push(email));
+    const queued = fakeQueue(t.mock);
     t.mock.method(fs, 'appendFile', (_path, _message, callback) => callback(null));
     t.mock.method(console, 'log', () => {});
     t.mock.method(console, 'error', () => {});
 
     const createTransport = nodemailer.createTransport.bind(nodemailer);
-    let transport;
+    let unavailable = false;
     t.mock.method(nodemailer, 'createTransport', (options, defaults) => {
         assert.equal(options.host, settings.host);
         assert.equal(options.port, settings.port);
@@ -28,9 +27,10 @@ test('email service sends invitations and resets with the upgraded mailer, and q
         assert.deepEqual(options.auth, { user: settings.user, pass: settings.pass });
         assert.equal(defaults.from, settings.from);
         // Compose real MIME messages without sending to an external SMTP server.
-        transport = createTransport({ streamTransport: true, buffer: true }, defaults);
+        const transport = createTransport({ streamTransport: true, buffer: true }, defaults);
         const sendMail = transport.sendMail.bind(transport);
         t.mock.method(transport, 'sendMail', async (message) => {
+            if (unavailable) throw new Error('SMTP unavailable');
             const result = await sendMail(message);
             messages.push({ message, result });
             return result;
@@ -53,12 +53,10 @@ test('email service sends invitations and resets with the upgraded mailer, and q
         assert.match(message.html, /https:\/\/example\.test\/(setup|reset)/);
     }
 
-    t.mock.method(transport, 'sendMail', async () => {
-        throw new Error('SMTP unavailable');
-    });
+    unavailable = true;
     await sendResetPasswordEmail('recipient@example.test', 'Test User', 'https://example.test/reset');
     assert.equal(queued.length, 1);
-    assert.equal(queued[0].status, 'pending');
+    assert.equal(queued[0].status, 'failed');
     assert.equal(queued[0].type, 'reset');
     assert.equal(queued[0].errorLog, 'SMTP unavailable');
 });

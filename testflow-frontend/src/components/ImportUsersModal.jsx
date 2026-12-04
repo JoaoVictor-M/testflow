@@ -87,7 +87,7 @@ const ImportUsersModal = ({ isOpen, closeModal, onImportSuccess }) => {
                 // Show errors in modal (could be improved to a better UI)
                 setErrors(details.filter(d => d.error).map(d => `${d.email}: ${d.error}`));
             } else {
-                toast.success(`${success} usuários importados com sucesso!`);
+                toast.success(`Contas criadas: ${success}. Os convites estão em envio; a entrega não é confirmada.`);
                 onImportSuccess(); // Refresh list
                 closeModal();
             }
