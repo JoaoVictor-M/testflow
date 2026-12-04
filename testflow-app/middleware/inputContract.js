@@ -5,6 +5,10 @@ const isNames = (value) => Array.isArray(value) && value.every(isText);
 
 const KINDS = new Map([
     ['text', isText],
+    ['flag', (value) => typeof value === 'boolean'],
+    // Vazio vale como porta não informada; o formulário devolve texto e o legado pode ter número.
+    ['port', (value) => value === '' || ((isText(value) || Number.isInteger(value))
+        && /^\d{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535)],
     ['list', Array.isArray],
     ['names', isNames],
     ['id', (value) => isText(value) && /^[a-f0-9]{24}$/i.test(value)],
