@@ -1,7 +1,7 @@
-const crypto = require('crypto');
 const mongoose = require('mongoose');
 const SetupState = require('../models/SetupState');
 const User = require('../models/User');
+const { generateCode, hashCode, matchesCode } = require('../utils/oneTimeCode');
 const { changeAdminRole } = require('./adminRole');
 const { saveWithUsername } = require('./username');
 
@@ -9,25 +9,6 @@ const STATE_ID = 'setup';
 // Identificador fixo: o índice do _id impede uma segunda "primeira conta", mesmo em paralelo.
 const FIRST_ADMIN_ID = new mongoose.Types.ObjectId('000000000000000000000001');
 const CODE_TTL_MINUTES = 15;
-// Sem 0, O, 1 e I, que se confundem ao copiar.
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-const generateCode = () => Array.from({ length: 4 }, () => Array.from(
-    { length: 5 }, () => CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)]
-).join('')).join('-');
-
-// 100 bits aleatórios: um hash rápido basta, não há o que adivinhar por dicionário.
-const hashCode = (code) => crypto.createHash('sha256')
-    .update(code.toUpperCase().replace(/[^A-Z0-9]/g, ''))
-    .digest('hex');
-
-// Comparação em tempo constante, feita aqui e não na consulta ao banco.
-const matchesCode = (code, codeHash = '') => {
-    const expected = Buffer.from(codeHash, 'hex');
-    const actual = Buffer.from(hashCode(code), 'hex');
-    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
-};
-
 const markCompleted = () => SetupState.updateOne(
     { _id: STATE_ID },
     { $min: { completedAt: new Date() }, $unset: { codeHash: '', codeExpiresAt: '' } },
