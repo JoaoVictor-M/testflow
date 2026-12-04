@@ -163,6 +163,20 @@ fails_when iac 'actionlint'
 fails_when iac 'docker-compose.teste.yml config -q'
 fails_when iac 'config --quiet'
 
+pinned=0123456789012345678901234567890123456789
+mkdir -p "$repo/.github/workflows"
+workflow() { printf 'jobs:\n  a:\n    steps:\n      - uses: %s\n' "$1" >"$repo/.github/workflows/ci.yml"; }
+label="iac accepts actions pinned by commit and local workflows"
+workflow "actions/checkout@$pinned # v6"
+printf '  b:\n    uses: ./.github/workflows/ci.yml\n' >>"$repo/.github/workflows/ci.yml"
+if FAIL_ON= run_check iac; then pass; else miss; fi
+for reference in 'actions/checkout@v6' "actions/checkout@$pinned" 'actions/checkout@main # v6'; do
+  label="iac refuses the action reference '$reference'"
+  workflow "$reference"
+  if FAIL_ON= run_check iac; then miss; else pass; fi
+done
+rm -r "$repo/.github"
+
 label="iac includes unstaged Dockerfiles and preserves spaces in their paths"
 mkdir -p "$repo/new image"
 printf 'FROM scratch\n' >"$repo/new image/Dockerfile"
@@ -212,6 +226,7 @@ if FAIL_ON= run_check quality && ! grep -qF e2e-ran "$log" && ! grep -qF baselin
 runs quality 'npm run lint' 'npm test' 'test-scripts-ran' 'node --test' 'npm run build'
 fails_when quality 'npm run lint'
 fails_when quality 'scripts/ci/build-inputs.cjs'
+fails_when quality 'scripts/ci/scanner-exceptions.cjs'
 fails_when quality 'npm test'
 fails_when quality 'npm run build'
 fails_when quality 'node --test'
