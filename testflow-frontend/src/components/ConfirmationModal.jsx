@@ -138,6 +138,7 @@ function ConfirmationModal({
                     type="button"
                     disabled={isSubmitting}
                     className="mt-3 inline-flex justify-center w-full rounded-md border border-gray-300 dark:border-neutral-600 shadow-sm px-4 py-2 bg-white dark:bg-neutral-700 text-base font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-neutral-600 disabled:opacity-60 disabled:cursor-not-allowed transition-colors sm:mt-0 sm:w-auto sm:text-sm"
+                    data-autofocus
                     onClick={handleClose}
                   >
                     {cancelText || 'Cancelar'}

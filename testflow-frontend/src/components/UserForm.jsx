@@ -19,6 +19,8 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
     const loginChangeId = useId();
     const emailId = useId();
     const roleId = useId();
+    const helpId = useId();
+    const [helpOpen, setHelpOpen] = useState(false);
 
     useEffect(() => {
         if (isModalOpen) {
@@ -106,6 +108,7 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
                 <input
                     id={nameId}
                     ref={nameRef}
+                    data-autofocus
                     type="text"
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
@@ -119,13 +122,37 @@ const UserForm = ({ userToEdit, onSaveSuccess, onClose, isModalOpen }) => {
                 <div className="flex items-center gap-1 mb-1">
                     <label htmlFor={usernameId} className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Usuário</label>
                     {!userToEdit && (
-                        <div className="group relative flex items-center cursor-help">
-                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-gray-400 hover:text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                            <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 hidden group-hover:block w-64 p-2 bg-gray-800 text-white text-xs rounded shadow-lg z-50">
-                                Um link de definição de senha será enviado para o email cadastrado.
-                            </div>
+                        <div
+                            className="relative flex items-center"
+                            onMouseEnter={() => setHelpOpen(true)}
+                            onMouseLeave={(event) => { if (!event.currentTarget.contains(document.activeElement)) setHelpOpen(false); }}
+                        >
+                            <button
+                                type="button"
+                                aria-label="Ajuda sobre o usuário"
+                                aria-expanded={helpOpen}
+                                aria-controls={helpOpen ? helpId : undefined}
+                                aria-describedby={helpOpen ? helpId : undefined}
+                                onFocus={() => setHelpOpen(true)}
+                                onBlur={() => setHelpOpen(false)}
+                                onClick={() => setHelpOpen(true)}
+                                onKeyDown={(event) => {
+                                    if (event.key === 'Escape' && helpOpen) {
+                                        event.stopPropagation();
+                                        setHelpOpen(false);
+                                    }
+                                }}
+                                className="p-1 rounded text-gray-500 hover:text-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                            >
+                                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                </svg>
+                            </button>
+                            {helpOpen && (
+                                <div id={helpId} role="tooltip" className="absolute left-0 top-full mt-2 w-64 p-2 bg-gray-800 text-white text-xs rounded shadow-lg z-50">
+                                    Um link de definição de senha será enviado para o email cadastrado.
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>

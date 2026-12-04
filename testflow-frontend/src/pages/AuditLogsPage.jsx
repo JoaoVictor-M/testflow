@@ -1,5 +1,5 @@
 import { useState, useEffect, Fragment, useRef } from 'react';
-import { Popover, Transition } from '@headlessui/react';
+import { Dialog, Popover, Transition } from '@headlessui/react';
 import api from '../api';
 import toast from 'react-hot-toast/headless';
 import { isRequestCanceled } from '../utils/asyncList';
@@ -463,18 +463,18 @@ function AuditLogsPage() {
 
             {/* Details Modal */}
             {selectedDetails && (
-                <div className="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
+                <Dialog open onClose={() => setSelectedDetails(null)} className="fixed inset-0 z-50 overflow-y-auto">
                     <div className="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
                         <div className="fixed inset-0 bg-gray-500/75 dark:bg-neutral-900/80 backdrop-blur-sm transition-opacity" aria-hidden="true" onClick={() => setSelectedDetails(null)}></div>
                         <span className="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
 
-                        <div className="relative inline-block align-bottom bg-white dark:bg-neutral-800 rounded-xl text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-2xl sm:w-full border border-gray-200 dark:border-neutral-700">
+                        <Dialog.Panel className="relative inline-block align-bottom bg-white dark:bg-neutral-800 rounded-xl text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-2xl sm:w-full border border-gray-200 dark:border-neutral-700">
                             <div className="bg-white dark:bg-neutral-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
                                 <div className="sm:flex sm:items-start">
                                     <div className="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left w-full">
-                                        <h3 className="text-xl leading-6 font-bold text-gray-900 dark:text-white" id="modal-title">
+                                        <Dialog.Title as="h3" className="text-xl leading-6 font-bold text-gray-900 dark:text-white">
                                             Detalhes da Ação
-                                        </h3>
+                                        </Dialog.Title>
                                         <div className="mt-4 bg-gray-50 dark:bg-neutral-900 p-4 rounded-lg border border-gray-200 dark:border-neutral-700">
                                             <p className="text-sm text-gray-600 dark:text-gray-300 mb-2"><strong>ID do Registro:</strong> {selectedDetails._id}</p>
                                             <p className="text-sm text-gray-600 dark:text-gray-300 mb-2"><strong>Local da Alteração:</strong> {getEntityName(selectedDetails.entity)} (Ref: {selectedDetails.entity})</p>
@@ -520,14 +520,15 @@ function AuditLogsPage() {
                                 <button
                                     type="button"
                                     className="w-full inline-flex justify-center rounded-lg border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:ml-3 sm:w-auto sm:text-sm"
+                                    data-autofocus
                                     onClick={() => setSelectedDetails(null)}
                                 >
                                     Fechar
                                 </button>
                             </div>
-                        </div>
+                        </Dialog.Panel>
                     </div>
-                </div>
+                </Dialog>
             )}
         </>
     );

@@ -418,12 +418,12 @@ function ProjectsListPage() {
             <table className="w-full text-left">
               <thead className="bg-gray-50 dark:bg-neutral-950/50 text-gray-700 dark:text-gray-300 border-b border-gray-200 dark:border-neutral-700">
                 <tr>
-                  <th className="px-6 py-3 font-semibold text-sm w-48 text-center">Status</th>
-                  <th className="px-6 py-3 font-semibold text-sm">Projeto</th>
-                  <th className="px-6 py-3 font-semibold text-sm text-center">Versão</th>
-                  <th className="px-6 py-3 font-semibold text-sm text-center">Servidor</th>
-                  <th className="px-6 py-3 font-semibold text-sm text-right pr-12">Tags</th>
-                  {(user?.role === 'admin' || user?.role === 'analyst') && <th className="px-6 py-3 font-semibold text-sm text-right">Ações</th>}
+                  <th scope="col" className="px-6 py-3 font-semibold text-sm w-48 text-center">Status</th>
+                  <th scope="col" className="px-6 py-3 font-semibold text-sm">Projeto</th>
+                  <th scope="col" className="px-6 py-3 font-semibold text-sm text-center">Versão</th>
+                  <th scope="col" className="px-6 py-3 font-semibold text-sm text-center">Servidor</th>
+                  <th scope="col" className="px-6 py-3 font-semibold text-sm text-right pr-12">Tags</th>
+                  {(user?.role === 'admin' || user?.role === 'analyst') && <th scope="col" className="px-6 py-3 font-semibold text-sm text-right">Ações</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-neutral-700">
@@ -439,9 +439,14 @@ function ProjectsListPage() {
                       </span>
                     </td>
                     <td className="px-6 py-4">
-                      <span className="font-medium text-gray-900 dark:text-gray-100 hover:text-blue-600 dark:hover:text-blue-400">
+                      <button
+                        type="button"
+                        aria-label={`Abrir projeto ${project.title}`}
+                        onClick={(event) => { event.stopPropagation(); navigate(`/project/${project._id}/demandas`, { state: { projectTitle: project.title } }); }}
+                        className="text-left font-medium text-gray-900 dark:text-gray-100 hover:text-blue-600 dark:hover:text-blue-400 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                      >
                         {project.title}
-                      </span>
+                      </button>
                     </td>
                     <td className="px-6 py-4 text-center">
                       {Array.isArray(project.versions) && project.versions.length > 0 ? (

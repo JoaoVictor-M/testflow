@@ -465,11 +465,11 @@ function DemandasListContent({ projectId }) {
             <table className="w-full text-left">
               <thead className="bg-gray-50 dark:bg-neutral-950/50 text-gray-700 dark:text-gray-300 border-b border-gray-200 dark:border-neutral-700">
                 <tr>
-                  <th className="px-6 py-3 font-semibold text-sm w-48 text-center">Status</th>
-                  <th className="px-6 py-3 font-semibold text-sm w-24 text-center">ID</th>
-                  <th className="px-6 py-3 font-semibold text-sm">Demanda</th>
-                  <th className="px-6 py-3 font-semibold text-sm text-center">Analista(s)</th>
-                  <th className="px-6 py-3 font-semibold text-sm text-right">Ações</th>
+                  <th scope="col" className="px-6 py-3 font-semibold text-sm w-48 text-center">Status</th>
+                  <th scope="col" className="px-6 py-3 font-semibold text-sm w-24 text-center">ID</th>
+                  <th scope="col" className="px-6 py-3 font-semibold text-sm">Demanda</th>
+                  <th scope="col" className="px-6 py-3 font-semibold text-sm text-center">Analista(s)</th>
+                  <th scope="col" className="px-6 py-3 font-semibold text-sm text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-neutral-700">
@@ -488,9 +488,14 @@ function DemandasListContent({ projectId }) {
                       [{demanda.demandaId}]
                     </td>
                     <td className="px-6 py-4">
-                      <span className="font-medium text-gray-900 dark:text-gray-100 hover:text-blue-600 dark:hover:text-blue-400">
+                      <button
+                        type="button"
+                        aria-label={`Abrir demanda ${demanda.nome}`}
+                        onClick={(event) => { event.stopPropagation(); navigate(`/demanda/${demanda._id}/scenarios`); }}
+                        className="text-left font-medium text-gray-900 dark:text-gray-100 hover:text-blue-600 dark:hover:text-blue-400 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+                      >
                         {demanda.nome}
-                      </span>
+                      </button>
                     </td>
                     <td className="px-6 py-4 text-center">
                       {Array.isArray(demanda.responsaveis) && demanda.responsaveis.length > 0 ? (

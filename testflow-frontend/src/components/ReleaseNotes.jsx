@@ -1,16 +1,20 @@
+import { Dialog } from '@headlessui/react';
 import { X, Rocket, Shield, Wrench } from 'lucide-react';
 
 const ReleaseNotes = ({ isOpen, onClose, version }) => {
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 dark:bg-black/80 backdrop-blur-sm p-4 transition-all duration-300">
-            <div className="bg-white dark:bg-neutral-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-200 border border-gray-100 dark:border-neutral-700">
+        <Dialog open={isOpen} onClose={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 dark:bg-black/80 backdrop-blur-sm p-4 transition-all duration-300">
+            <Dialog.Panel className="bg-white dark:bg-neutral-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-200 border border-gray-100 dark:border-neutral-700">
 
                 {/* Header */}
                 <div className="relative shrink-0 bg-gradient-to-r from-emerald-600 to-teal-600 p-6 md:p-8 text-white">
                     <button
                         onClick={onClose}
+                        type="button"
+                        aria-label="Fechar"
+                        data-autofocus
                         className="absolute top-4 right-4 text-white/60 hover:text-white bg-white/10 hover:bg-white/20 p-2 rounded-full transition-colors"
                     >
                         <X size={20} />
@@ -20,7 +24,7 @@ const ReleaseNotes = ({ isOpen, onClose, version }) => {
                         <div className="p-3 bg-white/10 rounded-2xl backdrop-blur-md border border-white/20 mb-2">
                             <Rocket size={32} className="text-emerald-100" />
                         </div>
-                        <h2 className="text-2xl md:text-3xl font-bold tracking-tight">TestFlow {version}</h2>
+                        <Dialog.Title as="h2" className="text-2xl md:text-3xl font-bold tracking-tight">TestFlow {version}</Dialog.Title>
                         <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-emerald-500/30 text-emerald-50 border border-emerald-400/30">
                             Notas da versão
                         </span>
@@ -98,8 +102,8 @@ const ReleaseNotes = ({ isOpen, onClose, version }) => {
                         "Qualidade não é um ato, é um hábito."
                     </p>
                 </div>
-            </div>
-        </div>
+            </Dialog.Panel>
+        </Dialog>
     );
 };
 

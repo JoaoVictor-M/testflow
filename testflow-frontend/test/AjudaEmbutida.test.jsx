@@ -9,9 +9,9 @@ import { APP_VERSION } from '../src/version';
 
 async function openHelpTab(label) {
     const user = userEvent.setup();
-    const { container } = render(<DocumentationModal isOpen onClose={vi.fn()} />);
+    render(<DocumentationModal isOpen onClose={vi.fn()} />);
     if (label) await user.click(screen.getByRole('button', { name: label }));
-    return container.textContent;
+    return screen.getByRole('dialog').textContent;
 }
 
 describe('ajuda embutida descreve só o que a versão entrega', () => {
@@ -92,15 +92,15 @@ describe('ajuda embutida descreve só o que a versão entrega', () => {
 
 describe('Sobre e notas da versão', () => {
     test('Sobre não promete desempenho, escala nem rastreabilidade total', () => {
-        const { container } = render(<AboutModal isOpen onClose={vi.fn()} />);
+        render(<AboutModal isOpen onClose={vi.fn()} />);
 
-        expect(container.textContent).not.toMatch(/definitiva|sem perder performance|rastreabilidade total|em segundos/i);
-        expect(container.textContent).toMatch(/AGPLv3/);
+        expect(screen.getByRole('dialog').textContent).not.toMatch(/definitiva|sem perder performance|rastreabilidade total|em segundos/i);
+        expect(screen.getByRole('dialog').textContent).toMatch(/AGPLv3/);
     });
 
     test('notas da versão mostram a versão instalada e nenhuma garantia de segurança', () => {
-        const { container } = render(<ReleaseNotes isOpen onClose={vi.fn()} version={APP_VERSION} />);
-        const text = container.textContent;
+        render(<ReleaseNotes isOpen onClose={vi.fn()} version={APP_VERSION} />);
+        const text = screen.getByRole('dialog').textContent;
 
         expect(text).toContain(`TestFlow ${APP_VERSION}`);
         expect(text).not.toMatch(/Production Ready|pentest|CWE-|Remediação completa/i);

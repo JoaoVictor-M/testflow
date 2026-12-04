@@ -55,6 +55,8 @@ describe('acessibilidade do formulário de usuário', () => {
         await user.tab();
         expect(screen.getByLabelText('Nome')).toHaveFocus();
         await user.tab();
+        expect(screen.getByRole('button', { name: 'Ajuda sobre o usuário' })).toHaveFocus();
+        await user.tab();
         expect(screen.getByLabelText('Usuário')).toHaveFocus();
         await user.tab();
         expect(screen.getByLabelText('Email')).toHaveFocus();
@@ -89,4 +91,23 @@ describe('acessibilidade do formulário de usuário', () => {
         await waitFor(() => expect(onClose).toHaveBeenCalled());
         expect(screen.getByLabelText('Nome')).not.toHaveFocus();
     });
+});
+
+test('a ajuda do usuário abre por foco e toque e fecha com Escape sem enviar', async () => {
+    const handlers = renderForm();
+    const user = userEvent.setup();
+    await user.tab();
+    await user.tab();
+    const help = screen.getByRole('button', { name: 'Ajuda sobre o usuário' });
+    expect(help).toHaveFocus();
+    expect(help).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Um link de definição de senha');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(help).toHaveFocus();
+    await user.tab();
+    expect(screen.getByLabelText('Usuário')).toHaveFocus();
+    await user.pointer({ keys: '[TouchA]', target: help });
+    expect(screen.getByRole('tooltip')).toBeVisible();
+    expect(handlers.onSaveSuccess).not.toHaveBeenCalled();
 });
