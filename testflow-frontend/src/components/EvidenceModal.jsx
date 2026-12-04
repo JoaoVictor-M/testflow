@@ -1,50 +1,100 @@
-import { useState, useRef, useContext, Fragment } from 'react';
+import { useState, useRef, useContext, useEffect, Fragment } from 'react';
 import { Dialog, Transition } from '@headlessui/react';
 import toast from 'react-hot-toast/headless';
 import api from '../api';
 import ConfirmationModal from './ConfirmationModal';
 import { AuthContext } from '../context/AuthContext';
 
-const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
+const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
+const DOWNLOAD_URL_REVOKE_DELAY_MS = 60_000;
+
+const formatUploadError = (err, filename) => {
+    if (!err?.response) {
+        return `Falha de rede ao enviar "${filename}". Verifique a conexão e tente novamente.`;
+    }
+    const { status, data } = err.response;
+    if (status === 413) {
+        return `O arquivo "${filename}" excede o limite de 50MB.`;
+    }
+    if (data?.category === 'validation') {
+        return `Extensão não suportada: "${filename}"`;
+    }
+    return data?.message || `Erro ao salvar "${filename}".`;
+};
+
+const DownloadIcon = () => (
+    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+    </svg>
+);
+
+const UploadIcon = () => (
+    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+    </svg>
+);
+
+const EvidenceModalContent = ({ isOpen, onClose, demanda, onUpdate }) => {
     const { user } = useContext(AuthContext);
     const canEdit = user?.role === 'admin' || user?.role === 'analyst';
     const [isUploading, setIsUploading] = useState(false);
     const [selectedEvidences, setSelectedEvidences] = useState([]);
     const [previewItem, setPreviewItem] = useState(null);
     const [previewUrl, setPreviewUrl] = useState(null);
-    const [pendingFiles, setPendingFiles] = useState([]); // [NEW] Staging List
+    const [pendingFiles, setPendingFiles] = useState([]);
     const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
 
-    // [New] State for Status Revert Warning
     const [showStatusRevertWarning, setShowStatusRevertWarning] = useState(false);
     const [evidenceToDelete, setEvidenceToDelete] = useState(null);
     const [showTooltip, setShowTooltip] = useState(false);
 
     const fileInputRef = useRef(null);
+    const nextPendingIdRef = useRef(0);
+    const previewUrlRef = useRef(null);
+    const previewAbortRef = useRef(null);
+    const isMountedRef = useRef(true);
+
+    const revokePreviewUrl = () => {
+        if (previewUrlRef.current) {
+            window.URL.revokeObjectURL(previewUrlRef.current);
+            previewUrlRef.current = null;
+        }
+    };
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+            previewAbortRef.current?.abort();
+            previewAbortRef.current = null;
+            revokePreviewUrl();
+        };
+    }, []);
 
     const handleFileSelection = (e) => {
-        const files = Array.from(e.target.files);
+        const files = Array.from(e.target.files || []);
         if (files.length === 0) return;
 
-        const validFiles = [];
+        const validEntries = [];
 
-        files.forEach(file => {
-            if (file.size > 50 * 1024 * 1024) {
+        files.forEach((file) => {
+            if (file.size === 0) {
+                toast.error(`O arquivo "${file.name}" está vazio.`);
+            } else if (file.size > MAX_FILE_SIZE_BYTES) {
                 toast.error(`O arquivo "${file.name}" excede o limite de 50MB.`);
             } else {
-                validFiles.push(file);
+                nextPendingIdRef.current += 1;
+                validEntries.push({ id: nextPendingIdRef.current, file, error: null });
             }
         });
 
-        if (validFiles.length > 0) {
-            setPendingFiles(prev => [...prev, ...validFiles]);
+        if (validEntries.length > 0) {
+            setPendingFiles((prev) => [...prev, ...validEntries]);
         }
 
-        // Clear input to allow re-selecting same files if needed
         if (fileInputRef.current) fileInputRef.current.value = '';
     };
 
-    // Close Request (X button only)
     const handleCloseRequest = () => {
         if (pendingFiles.length > 0) {
             setShowUnsavedWarning(true);
@@ -59,63 +109,64 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
         onClose();
     };
 
-    const handleRemovePendingStr = (index) => {
-        setPendingFiles(prev => prev.filter((_, i) => i !== index));
+    const handleRemovePending = (id) => {
+        if (isUploading) return;
+        setPendingFiles((prev) => prev.filter((item) => item.id !== id));
     };
 
-    // Batch Upload Logic
     const handleSave = async () => {
-        if (pendingFiles.length === 0) return;
+        if (isUploading || pendingFiles.length === 0) return;
 
+        const batch = pendingFiles;
+        const targetDemandaId = demanda._id;
         setIsUploading(true);
         let successCount = 0;
-        let lastResponseData = null;
+        let failCount = 0;
 
         try {
-            // Upload sequentially to ensure order and avoid overwhelming browser/network
-            for (const file of pendingFiles) {
+            for (const entry of batch) {
+                if (!isMountedRef.current) break;
+
                 const formData = new FormData();
-                formData.append('file', file);
+                formData.append('file', entry.file);
 
                 try {
-                    const response = await api.post(`/demandas/${demanda._id}/evidence`, formData, {
-                        headers: {
-                            'Content-Type': 'multipart/form-data',
-                            'X-Demanda-Nome': demanda.nome,
-                            'X-Demanda-ID': demanda.demandaId // [NEW] Send friendly ID
-                        }
-                    });
-                    lastResponseData = response.data;
-                    successCount++;
+                    const response = await api.post(`/demandas/${targetDemandaId}/evidence`, formData);
+                    successCount += 1;
+                    // Notifica o pai mesmo após unmount para manter a lista sincronizada; o pai protege a demanda aberta por ID.
+                    onUpdate(response.data);
+                    if (isMountedRef.current) {
+                        setPendingFiles((prev) => prev.filter((item) => item.id !== entry.id));
+                    }
                 } catch (err) {
-                    console.error(`Erro ao subir arquivo ${file.name}:`, err);
-                    const { status, data } = err.response ?? {};
-                    if (status === 413) {
-                        toast.error(`O arquivo "${file.name}" excede o limite de 50MB.`);
-                    } else if (data?.category === 'validation') {
-                        toast.error(`Extensão não suportada: "${file.name}"`);
-                    } else {
-                        toast.error(data?.message || `Erro ao salvar "${file.name}".`);
+                    console.error(`Erro ao subir arquivo ${entry.file.name}:`, err);
+                    failCount += 1;
+                    const message = formatUploadError(err, entry.file.name);
+                    toast.error(message);
+                    if (isMountedRef.current) {
+                        setPendingFiles((prev) =>
+                            prev.map((item) => (item.id === entry.id ? { ...item, error: message } : item))
+                        );
                     }
                 }
             }
 
-            if (successCount > 0) {
+            if (successCount > 0 && failCount === 0) {
                 toast.success(`${successCount} evidência(s) salva(s) com sucesso!`);
-                if (lastResponseData) onUpdate(lastResponseData);
-                setPendingFiles([]); // Clear all pending if process finishes (could refine to only clear successes)
+            } else if (successCount > 0 && failCount > 0) {
+                toast(`${successCount} evidência(s) salva(s); ${failCount} falhou(aram) e permanece(m) na fila.`, { icon: '⚠️' });
             }
         } catch (error) {
             console.error('Erro geral no upload:', error);
             toast.error('Erro ao processar uploads.');
         } finally {
-            setIsUploading(false);
+            if (isMountedRef.current) {
+                setIsUploading(false);
+            }
         }
     };
 
-    // Updated Delete Logic
     const handleDeleteRequest = (evidenceId) => {
-        // Check if it's the last evidence and status is 'Testado'
         const isLastEvidence = demanda.evidences.length === 1;
         const isTested = demanda.status === 'Testado';
 
@@ -123,7 +174,6 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
             setEvidenceToDelete(evidenceId);
             setShowStatusRevertWarning(true);
         } else {
-            // Proceed directly
             handleDelete(evidenceId);
         }
     };
@@ -131,33 +181,37 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
     const handleConfirmStatusRevert = async () => {
         if (evidenceToDelete) {
             await handleDelete(evidenceToDelete);
-            setEvidenceToDelete(null);
-            setShowStatusRevertWarning(false);
-            // Verify if we need to manually update local status or if onUpdate() handles it.
-            // Usually onUpdate(response.data) updates the whole object.
+            if (isMountedRef.current) {
+                setEvidenceToDelete(null);
+                setShowStatusRevertWarning(false);
+            }
         }
     };
 
     const handleDelete = async (evidenceId) => {
+        const targetDemandaId = demanda._id;
+        const previousStatus = demanda.status;
         try {
-            const response = await api.delete(`/demandas/${demanda._id}/evidence/${evidenceId}`);
+            const response = await api.delete(`/demandas/${targetDemandaId}/evidence/${evidenceId}`);
             toast.success('Evidência removida.');
-            // Check for status change toast
-            if (response.data.status === 'Pendente' && demanda.status === 'Testado') {
+            if (response.data.status === 'Pendente' && previousStatus === 'Testado') {
                 toast('Status da demanda revertido para Pendente', { icon: 'ℹ️' });
             }
             onUpdate(response.data);
-            setSelectedEvidences(prev => prev.filter(id => id !== evidenceId));
+            if (isMountedRef.current) {
+                setSelectedEvidences((prev) => prev.filter((id) => id !== evidenceId));
+            }
         } catch (error) {
             console.error(error);
             toast.error('Erro ao remover evidência.');
         }
     };
 
-    // ... Download and Preview Logic (Keep same) ...
+    // Downloads são independentes do ciclo de vida das prévias para não interromper transferências ativas.
     const handleDownload = async (evidenceId, filename) => {
+        const targetDemandaId = demanda._id;
         try {
-            const response = await api.get(`/demandas/${demanda._id}/evidence/${evidenceId}/file`, {
+            const response = await api.get(`/demandas/${targetDemandaId}/evidence/${evidenceId}/file`, {
                 responseType: 'blob'
             });
             const url = window.URL.createObjectURL(new Blob([response.data]));
@@ -167,6 +221,11 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
             document.body.appendChild(link);
             link.click();
             link.parentNode.removeChild(link);
+            window.setTimeout(() => {
+                if (typeof window.URL?.revokeObjectURL === 'function') {
+                    window.URL.revokeObjectURL(url);
+                }
+            }, DOWNLOAD_URL_REVOKE_DELAY_MS);
         } catch (error) {
             console.error(error);
             toast.error('Erro ao baixar arquivo.');
@@ -175,62 +234,63 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
 
     const handleBatchDownload = () => {
         if (selectedEvidences.length === 0) return;
-        selectedEvidences.forEach(evId => {
-            const ev = demanda.evidences.find(e => e._id === evId);
+        selectedEvidences.forEach((evId) => {
+            const ev = demanda.evidences.find((e) => e._id === evId);
             if (ev) handleDownload(evId, ev.originalName);
         });
     };
 
     const toggleSelection = (id) => {
-        setSelectedEvidences(prev =>
-            prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+        setSelectedEvidences((prev) =>
+            prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
         );
     };
 
     const closePreview = () => {
+        previewAbortRef.current?.abort();
+        previewAbortRef.current = null;
         setPreviewItem(null);
-        if (previewUrl) {
-            window.URL.revokeObjectURL(previewUrl);
-            setPreviewUrl(null);
-        }
+        setPreviewUrl(null);
+        revokePreviewUrl();
     };
 
     const fetchMediaBlob = async (evidence) => {
+        previewAbortRef.current?.abort();
+        const controller = new AbortController();
+        previewAbortRef.current = controller;
+
         try {
             const response = await api.get(`/demandas/${demanda._id}/evidence/${evidence._id}/file`, {
-                responseType: 'blob'
+                responseType: 'blob',
+                signal: controller.signal
             });
+            if (controller.signal.aborted || !isMountedRef.current) return;
             const url = window.URL.createObjectURL(new Blob([response.data], { type: evidence.mimetype }));
+            revokePreviewUrl();
+            previewUrlRef.current = url;
             setPreviewUrl(url);
             setPreviewItem(evidence);
         } catch (error) {
+            if (controller.signal.aborted || error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError') {
+                return;
+            }
             console.error(error);
             toast.error('Erro ao carregar visualização.');
+        } finally {
+            if (previewAbortRef.current === controller) {
+                previewAbortRef.current = null;
+            }
         }
     };
 
     const handlePreview = (evidence) => {
-        const mime = evidence.mimetype;
+        const mime = evidence.mimetype || '';
         if (mime.startsWith('video/') || mime.startsWith('audio/') || mime.startsWith('image/') || mime === 'application/pdf') {
             fetchMediaBlob(evidence);
         } else {
             handleDownload(evidence._id, evidence.originalName);
         }
     };
-
-    if (!demanda) return null;
-
-    const DownloadIcon = () => (
-        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-        </svg>
-    );
-
-    const UploadIcon = () => (
-        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-        </svg>
-    );
 
     return (
         <>
@@ -299,7 +359,6 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
                                     <div className="mt-4 min-h-[300px] max-h-[500px] overflow-y-auto border border-gray-200 dark:border-neutral-700 rounded-lg p-2 bg-gray-50 dark:bg-neutral-900/50">
                                         {demanda.evidences && demanda.evidences.length > 0 ? (
                                             <ul className="space-y-2">
-                                                {/* LISTA DE EVIDÊNCIAS JÁ SALVAS */}
                                                 {demanda.evidences.map((ev) => (
                                                     <li key={ev._id} className="flex items-center justify-between p-3 bg-white dark:bg-neutral-800 rounded-lg shadow-sm border border-gray-100 dark:border-neutral-700 hover:bg-gray-50 dark:hover:bg-neutral-700/50 transition-colors">
                                                         <div className="flex items-center gap-3 overflow-hidden">
@@ -340,37 +399,57 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
                                             </ul>
                                         ) : null}
 
-                                        {/* LISTA DE ARQUIVOS PENDENTES (STAGING) */}
-                                        {pendingFiles.map((file, index) => (
-                                            <li key={`pending-${index}`} className="flex items-center justify-between p-3 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg shadow-sm border border-yellow-200 dark:border-yellow-800/30">
-                                                <div className="flex items-center gap-3 overflow-hidden">
-                                                    <span className="text-yellow-500 flex items-center justify-center w-4" title="Não salvo">
-                                                        ⚠️
-                                                    </span>
-                                                    <div className="flex items-center gap-2 min-w-0">
-                                                        <span className="text-gray-500">📎</span>
-                                                        <span className="text-sm font-medium text-gray-700 dark:text-gray-300 truncate" title={file.name}>
-                                                            {file.name}
-                                                        </span>
-                                                        <span className="text-xs text-gray-400">({(file.size / 1024).toFixed(1)} KB)</span>
-                                                        <span className="text-xs text-yellow-600 dark:text-yellow-400 font-semibold px-2 py-0.5 bg-yellow-100 dark:bg-yellow-900/50 rounded-full">
-                                                            Não salvo
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                                <div className="flex items-center gap-2 shrink-0">
-                                                    <button
-                                                        onClick={() => handleRemovePendingStr(index)}
-                                                        className="text-red-500 hover:text-red-700 p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors"
-                                                        title="Remover da lista"
+                                        {pendingFiles.length > 0 ? (
+                                            <ul className="space-y-2 mt-2">
+                                                {pendingFiles.map((item) => (
+                                                    <li
+                                                        key={item.id}
+                                                        className={`flex flex-col p-3 rounded-lg shadow-sm border ${item.error
+                                                            ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800/40'
+                                                            : 'bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800/30'
+                                                        }`}
                                                     >
-                                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                                                            <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
-                                                        </svg>
-                                                    </button>
-                                                </div>
-                                            </li>
-                                        ))}
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <div className="flex items-center gap-3 overflow-hidden">
+                                                                <span className={item.error ? 'text-red-500 flex items-center justify-center w-4' : 'text-yellow-500 flex items-center justify-center w-4'} title={item.error ? 'Falha no envio' : 'Não salvo'}>
+                                                                    {item.error ? '❌' : '⚠️'}
+                                                                </span>
+                                                                <div className="flex items-center gap-2 min-w-0">
+                                                                    <span className="text-gray-500">📎</span>
+                                                                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300 truncate" title={item.file.name}>
+                                                                        {item.file.name}
+                                                                    </span>
+                                                                    <span className="text-xs text-gray-400">({(item.file.size / 1024).toFixed(1)} KB)</span>
+                                                                    <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${item.error
+                                                                        ? 'text-red-700 dark:text-red-300 bg-red-100 dark:bg-red-900/50'
+                                                                        : 'text-yellow-600 dark:text-yellow-400 bg-yellow-100 dark:bg-yellow-900/50'
+                                                                    }`}>
+                                                                        {item.error ? 'Falhou' : 'Não salvo'}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                            <div className="flex items-center gap-2 shrink-0">
+                                                                <button
+                                                                    onClick={() => handleRemovePending(item.id)}
+                                                                    disabled={isUploading}
+                                                                    className="text-red-500 hover:text-red-700 p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                                                    title="Remover da lista"
+                                                                >
+                                                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                                                                        <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
+                                                                    </svg>
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                        {item.error && (
+                                                            <p role="alert" className="mt-1 pl-7 text-xs text-red-700 dark:text-red-300">
+                                                                {item.error}
+                                                            </p>
+                                                        )}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        ) : null}
 
                                         {(!demanda.evidences || demanda.evidences.length === 0) && pendingFiles.length === 0 && (
                                             <div className="h-full flex flex-col items-center justify-center text-gray-500 dark:text-gray-400 py-12">
@@ -405,7 +484,7 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
                                                 <>
                                                     <input
                                                         type="file"
-                                                        multiple // [NEW] Multiple allow
+                                                        multiple
                                                         ref={fileInputRef}
                                                         onChange={handleFileSelection}
                                                         className="hidden"
@@ -414,7 +493,8 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
 
                                                     <button
                                                         onClick={() => fileInputRef.current?.click()}
-                                                        className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-neutral-800 border border-gray-300 dark:border-neutral-600 hover:bg-gray-50 dark:hover:bg-neutral-700 rounded-lg shadow-sm transition-colors flex items-center gap-2"
+                                                        disabled={isUploading}
+                                                        className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-neutral-800 border border-gray-300 dark:border-neutral-600 hover:bg-gray-50 dark:hover:bg-neutral-700 rounded-lg shadow-sm transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                                                         title="Carregar Arquivos"
                                                     >
                                                         <UploadIcon />
@@ -461,7 +541,6 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
                 cancelText="Voltar"
             />
 
-            {/* New Status Revert Warning */}
             <ConfirmationModal
                 isOpen={showStatusRevertWarning}
                 onClose={() => setShowStatusRevertWarning(false)}
@@ -499,6 +578,7 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
                             >
                                 <Dialog.Panel className="w-full max-w-5xl transform overflow-hidden rounded-2xl bg-black p-1 shadow-2xl transition-all relative">
                                     <button onClick={closePreview} className="absolute top-4 right-4 text-white hover:text-gray-300 z-10 bg-black/50 rounded-full p-2">
+                                        <span className="sr-only">Fechar prévia</span>
                                         <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                                         </svg>
@@ -548,6 +628,19 @@ const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
                 </Dialog>
             </Transition>
         </>
+    );
+};
+
+const EvidenceModal = ({ isOpen, onClose, demanda, onUpdate }) => {
+    if (!isOpen || !demanda) return null;
+    return (
+        <EvidenceModalContent
+            key={demanda._id}
+            isOpen={isOpen}
+            onClose={onClose}
+            demanda={demanda}
+            onUpdate={onUpdate}
+        />
     );
 };
 

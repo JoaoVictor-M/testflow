@@ -31,7 +31,8 @@ http {
         server_name _;
         absolute_redirect off;
 
-        client_max_body_size 50M;
+        # 50 MiB por arquivo (Multer) + margem de 1 MiB para o envelope multipart.
+        client_max_body_size 51M;
 
         # Proxy para a API e WebSockets do Node.js
         location /api {

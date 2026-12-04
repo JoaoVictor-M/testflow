@@ -67,14 +67,14 @@ describe('evidências e conclusão da demanda', () => {
             assert.equal(fs.readFileSync(stored, 'utf8'), 'abc123'); // eslint-disable-line security/detect-non-literal-fs-filename
         });
 
-        test('recusa extensão fora da lista, dupla extensão e tipo de conteúdo não permitido', async () => {
+        test('recusa extensão fora da lista, conteúdo incompatível e tipo de conteúdo não permitido', async () => {
             const demanda = await newDemanda();
 
             const extension = await upload(demanda._id, { name: 'programa.exe', type: 'application/octet-stream' });
-            const double = await upload(demanda._id, { name: 'relatorio.final.txt' });
+            const fakePng = await upload(demanda._id, { name: 'relatorio.final.png', type: 'image/png', content: 'nao e png' });
             const mime = await upload(demanda._id, { name: 'pagina.txt', type: 'text/html' });
 
-            assert.deepEqual([extension.status, double.status, mime.status], [400, 400, 400]);
+            assert.deepEqual([extension.status, fakePng.status, mime.status], [400, 400, 400]);
             assert.equal((await Demanda.findById(demanda._id).lean()).evidences.length, 0);
         });
 
@@ -199,10 +199,14 @@ describe('evidências e conclusão da demanda', () => {
         }
 
         test('prévia de PDF, imagem e vídeo recebe os bytes do arquivo com a sessão', async () => {
-            const previews = [['a.pdf', 'application/pdf'], ['a.png', 'image/png'], ['a.mp4', 'video/mp4']];
-            for (const [name, type] of previews) {
+            const previews = [
+                ['a.pdf', 'application/pdf', Buffer.from('%PDF-1.4\n%%EOF\n')],
+                ['a.png', 'image/png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])],
+                ['a.mp4', 'video/mp4', Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])],
+            ];
+            for (const [name, type, content] of previews) {
                 const target = await newDemanda();
-                const { body } = await upload(target._id, { name, type, content: 'bytes sinteticos' });
+                const { body } = await upload(target._id, { name, type, content });
 
                 const response = await call('get', `/api/demandas/${target._id}/evidence/${body.evidences[0]._id}/file`, viewer.token)
                     .buffer(true)
@@ -213,7 +217,7 @@ describe('evidências e conclusão da demanda', () => {
                     });
 
                 assert.equal(response.status, 200);
-                assert.equal(response.body.toString(), 'bytes sinteticos');
+                assert.deepEqual(response.body, content);
             }
         });
 

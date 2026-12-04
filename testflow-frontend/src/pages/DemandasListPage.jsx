@@ -138,13 +138,16 @@ function DemandasListContent({ projectId }) {
     setIsEvidenceModalOpen(true);
   };
 
-  const handleEvidenceUpdate = (updatedDemanda) => {
-    setDemandas(prev => prev.map(d => d._id === updatedDemanda._id ? updatedDemanda : d));
-    setDemandaForEvidence(updatedDemanda);
+  const closeEvidenceModal = () => {
+    setIsEvidenceModalOpen(false);
+    setDemandaForEvidence(null);
+  };
 
-    if (demandaToEdit && demandaToEdit._id === updatedDemanda._id) {
-      setDemandaToEdit(updatedDemanda);
-    }
+  const handleEvidenceUpdate = (updatedDemanda) => {
+    if (!updatedDemanda?._id) return;
+    setDemandas((prev) => prev.map((d) => (d._id === updatedDemanda._id ? updatedDemanda : d)));
+    setDemandaForEvidence((prev) => (prev?._id === updatedDemanda._id ? updatedDemanda : prev));
+    setDemandaToEdit((prev) => (prev?._id === updatedDemanda._id ? updatedDemanda : prev));
   };
 
   useEffect(() => {
@@ -622,7 +625,7 @@ function DemandasListContent({ projectId }) {
       {/* --- EVIDENCE MODAL --- */}
       <EvidenceModal
         isOpen={isEvidenceModalOpen}
-        onClose={() => setIsEvidenceModalOpen(false)}
+        onClose={closeEvidenceModal}
         demanda={demandaForEvidence}
         onUpdate={handleEvidenceUpdate}
       />
